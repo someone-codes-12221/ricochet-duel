@@ -20,9 +20,12 @@ interface CrazyGamesSdkV3 {
     gameplayStart(): void;
     gameplayStop(): void;
     happytime(): void;
+    isInstantMultiplayer?: boolean;
     getInviteParam?(param: string): string | null;
     inviteLink?(params: Record<string, string>): string;
     updateRoom?(room: Record<string, unknown>): void;
+    leftRoom?(): void;
+    addJoinRoomListener?(cb: (inviteParams: Record<string, string>) => void): void;
   };
   ad: {
     requestAd(type: 'midgame' | 'rewarded', callbacks: AdCallbacks): void;
@@ -247,24 +250,51 @@ class CrazyGamesPlatform {
     return window.matchMedia('(pointer: coarse)').matches;
   }
 
-  // Phase 2 Invite / Multiplayer Scaffolding
+  // CrazyGames "Play with Friends" / Multiplayer Hooks
+  public isInstantMultiplayer(): boolean {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) return false;
+    try {
+      return Boolean(sdk.game.isInstantMultiplayer);
+    } catch {
+      return false;
+    }
+  }
+
   public getInviteRoomId(): string | null {
     const sdk = this.getSdk();
-    if (!sdk || !this.available || !sdk.game.getInviteParam) return null;
+    if (sdk && this.available && sdk.game.getInviteParam) {
+      try {
+        const param = sdk.game.getInviteParam('roomId');
+        if (param) return param.trim().toUpperCase();
+      } catch {
+        // Fall through to URL query param
+      }
+    }
     try {
-      return sdk.game.getInviteParam('roomId');
+      const urlParam = new URLSearchParams(window.location.search).get('roomId');
+      return urlParam ? urlParam.trim().toUpperCase() : null;
     } catch {
       return null;
     }
   }
 
-  public createInviteLink(roomId: string): string | null {
+  public createInviteLink(roomId: string): string {
     const sdk = this.getSdk();
-    if (!sdk || !this.available || !sdk.game.inviteLink) return null;
+    if (sdk && this.available && sdk.game.inviteLink) {
+      try {
+        const link = sdk.game.inviteLink({ roomId });
+        if (link) return link;
+      } catch {
+        // Fall through to URL query fallback
+      }
+    }
     try {
-      return sdk.game.inviteLink({ roomId });
+      const url = new URL(window.location.href);
+      url.searchParams.set('roomId', roomId);
+      return url.toString();
     } catch {
-      return null;
+      return `?roomId=${encodeURIComponent(roomId)}`;
     }
   }
 
@@ -273,6 +303,31 @@ class CrazyGamesPlatform {
     if (!sdk || !this.available || !sdk.game.updateRoom) return;
     try {
       sdk.game.updateRoom(room);
+    } catch {
+      // Ignore
+    }
+  }
+
+  public leftRoom(): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.leftRoom) return;
+    try {
+      sdk.game.leftRoom();
+    } catch {
+      // Ignore
+    }
+  }
+
+  public addJoinRoomListener(cb: (roomId: string) => void): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.addJoinRoomListener) return;
+    try {
+      sdk.game.addJoinRoomListener((params) => {
+        const roomId = params?.roomId;
+        if (roomId && typeof roomId === 'string') {
+          cb(roomId.trim().toUpperCase());
+        }
+      });
     } catch {
       // Ignore
     }

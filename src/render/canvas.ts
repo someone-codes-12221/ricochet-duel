@@ -198,6 +198,15 @@ export class GameRenderer {
     return { x, y };
   }
 
+  public logicalToClient(lx: number, ly: number): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const x =
+      rect.left + (lx * this.transform.backingScale + this.transform.backingOffsetX) / this.transform.dpr;
+    const y =
+      rect.top + (ly * this.transform.backingScale + this.transform.backingOffsetY) / this.transform.dpr;
+    return { x, y };
+  }
+
   public render(
     state: GameState,
     fx: FxManager,
@@ -209,6 +218,8 @@ export class GameRenderer {
       botToast?: { text: string; alpha: number } | null;
       showTouchOverlay?: boolean;
       hideHud?: boolean;
+      hideCanvasDraft?: boolean;
+      playerNames?: [string, string];
       loadouts?: [EquippedLoadout, EquippedLoadout];
       payoutSummary?: string | null;
     } = {},
@@ -271,11 +282,26 @@ export class GameRenderer {
     }
     this.drawSuddenDeathBorder(ctx, state, fx);
     if (!hideHud) {
-      this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false, isBotMatch);
+      this.drawHud(
+        ctx,
+        state,
+        fx,
+        isMuted,
+        touchState?.enabled ?? false,
+        isBotMatch,
+        renderOpts.playerNames,
+      );
       if (renderOpts.botToast) {
         this.drawBotToast(ctx, renderOpts.botToast.text, renderOpts.botToast.alpha);
       }
-      this.drawOverlayBanners(ctx, state, isBotMatch, renderOpts.payoutSummary ?? null);
+      this.drawOverlayBanners(
+        ctx,
+        state,
+        isBotMatch,
+        renderOpts.payoutSummary ?? null,
+        Boolean(renderOpts.hideCanvasDraft),
+        renderOpts.playerNames,
+      );
     }
 
     if (fx.invertFrames > 0) {
@@ -918,6 +944,7 @@ export class GameRenderer {
     isMuted: boolean,
     touchUiEnabled: boolean,
     isBotMatch: boolean,
+    playerNames?: [string, string],
   ): void {
     ctx.save();
 
@@ -929,8 +956,8 @@ export class GameRenderer {
     const p1 = state.players[0];
     const p2 = state.players[1];
 
-    this.drawHudPlayerPanel(ctx, p1, fx.drainHp[0], 60, false, state.roundsToWin, false);
-    this.drawHudPlayerPanel(ctx, p2, fx.drainHp[1], 1220, true, state.roundsToWin, isBotMatch);
+    this.drawHudPlayerPanel(ctx, p1, fx.drainHp[0], 60, false, state.roundsToWin, false, playerNames?.[0]);
+    this.drawHudPlayerPanel(ctx, p2, fx.drainHp[1], 1220, true, state.roundsToWin, isBotMatch, playerNames?.[1]);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1003,9 +1030,10 @@ export class GameRenderer {
     alignRight: boolean,
     roundsToWin: number,
     isBot: boolean,
+    customName?: string,
   ): void {
     const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
-    const label = p.id === 0 ? 'P1' : isBot ? 'BOT' : 'P2';
+    const label = customName ? customName.slice(0, 12).toUpperCase() : p.id === 0 ? 'P1' : isBot ? 'BOT' : 'P2';
     const barW = 290;
     const barH = 22;
     const barX = alignRight ? anchorX - barW : anchorX;
@@ -1067,15 +1095,18 @@ export class GameRenderer {
     state: GameState,
     isBotMatch: boolean,
     payoutSummary: string | null,
+    hideCanvasDraft = false,
+    playerNames?: [string, string],
   ): void {
+    const p1Name = playerNames?.[0] ? playerNames[0].toUpperCase() : 'PLAYER 1';
+    const p2Name = playerNames?.[1] ? playerNames[1].toUpperCase() : isBotMatch ? 'BOT' : 'PLAYER 2';
+
     if (state.phase === 'ROUND_OVER' && state.roundWinner !== null) {
       const winnerColor = state.roundWinner === 0 ? PALETTE.p1 : PALETTE.p2;
       const label =
         state.roundWinner === 0
-          ? 'P1 WINS ROUND'
-          : isBotMatch
-            ? 'BOT WINS ROUND'
-            : 'P2 WINS ROUND';
+          ? `${p1Name} WINS ROUND`
+          : `${p2Name} WINS ROUND`;
 
       ctx.save();
       ctx.fillStyle = 'rgba(9, 10, 14, 0.72)';
@@ -1095,7 +1126,7 @@ export class GameRenderer {
       ctx.restore();
     }
 
-    if (state.phase === 'DRAFT' && state.draftPlayerId !== null) {
+    if (!hideCanvasDraft && state.phase === 'DRAFT' && state.draftPlayerId !== null) {
       this.drawDraftOverlay(ctx, state, isBotMatch);
     }
 
@@ -1103,10 +1134,8 @@ export class GameRenderer {
       const winnerColor = state.matchWinner === 0 ? PALETTE.p1 : PALETTE.p2;
       const label =
         state.matchWinner === 0
-          ? 'PLAYER 1 VICTORY!'
-          : isBotMatch
-            ? 'BOT VICTORY!'
-            : 'PLAYER 2 VICTORY!';
+          ? `${p1Name} VICTORY!`
+          : `${p2Name} VICTORY!`;
 
       ctx.save();
       ctx.fillStyle = 'rgba(9, 10, 14, 0.88)';

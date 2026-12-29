@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "dev:server": "npm --prefix server run dev",
+    "deploy:server": "npm --prefix server run deploy"
   },
   "devDependencies": {
     "typescript": "^5.7.3",
@@ -17,6 +19,7 @@
     "@fontsource/londrina-solid": "^6.0.0",
     "@fontsource/metal-mania": "^6.0.0",
     "@fontsource/rubik-glitch": "^6.0.0",
-    "@fontsource/syne-tactile": "^6.0.0"
+    "@fontsource/syne-tactile": "^6.0.0",
+    "partysocket": "^1.3.0"
   }
 }

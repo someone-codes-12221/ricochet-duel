@@ -1,6 +1,12 @@
 import { type BotTier, SmartBot } from './ai/bot';
 import { audioManager } from './audio/audioManager';
 import { InputController } from './input/controller';
+import {
+  getConfiguredPartyHost,
+  PartyTransport,
+  type QuickplayHandle,
+  startQuickplaySearch,
+} from './net/partyTransport';
 import { crazyGames } from './platform/crazygames';
 import { CrazyGamesPurchaseProvider } from './platform/store';
 import { GameRenderer } from './render/canvas';
@@ -10,12 +16,23 @@ import { FxManager } from './render/fx';
 import { CARD_MAP } from './sim/cards';
 import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './sim/engine';
 import type { GameState, SimEvent } from './sim/types';
-import { type GameMode, PauseScreen, ShopModal, TitleScreen } from './ui/screens';
+import { DraftOverlay } from './ui/draftOverlay';
+import {
+  type GameMode,
+  PauseScreen,
+  ShopModal,
+  showGlobalToast,
+  TitleScreen,
+} from './ui/screens';
 import {
   COSMETIC_MAP,
   type EquippedLoadout,
+  type KillFxId,
   type MatchPayout,
+  type ParryFxId,
   shopState,
+  type SkinId,
+  type TrailId,
 } from './ui/shopState';
 
 function pointInRect(
@@ -77,16 +94,67 @@ async function bootstrap(): Promise<void> {
   let animatedPayoutShards = 0;
   let adBonusClaimedThisMatch = false;
 
+  let localUsername = 'PLAYER 1';
+  let activeTransport: PartyTransport | null = null;
+  let quickplayHandle: QuickplayHandle | null = null;
+
+  const getLocalSlot = (): 0 | 1 =>
+    currentMode === 'online' && activeTransport ? activeTransport.getLocalSlot() : 0;
+
   const getActiveLoadouts = (): [EquippedLoadout, EquippedLoadout] => {
     const p1Loadout = shopState.getEquipped();
+    if (currentMode === 'online' && activeTransport) {
+      const roster = activeTransport.getRoster();
+      const toLoadout = (m: typeof roster[0]): EquippedLoadout =>
+        m
+          ? {
+              skin: m.loadout.skin as SkinId,
+              trail: m.loadout.trail as TrailId,
+              killFx: m.loadout.killFx as KillFxId,
+              parryFx: m.loadout.parryFx as ParryFxId,
+            }
+          : DEFAULT_LOADOUT;
+      return [toLoadout(roster[0]), toLoadout(roster[1])];
+    }
     const p2Loadout = currentMode === 'bot' ? botLoadout : DEFAULT_LOADOUT;
     return [p1Loadout, p2Loadout];
   };
+
+  const getPlayerNames = (): [string, string] => {
+    if (currentMode === 'online' && activeTransport) {
+      const roster = activeTransport.getRoster();
+      return [roster[0]?.name ?? 'PLAYER 1', roster[1]?.name ?? 'PLAYER 2'];
+    }
+    if (currentMode === 'bot') {
+      return [localUsername, 'BOT'];
+    }
+    return [localUsername, 'PLAYER 2'];
+  };
+
+  const draftOverlay = new DraftOverlay({
+    onPickCard: (idx) => {
+      if (currentMode === 'online' && activeTransport) {
+        const sample = input.sampleInputs(state)[0];
+        activeTransport.sendInput({ ...sample, cardPickIndex: idx });
+      } else {
+        input.pickDraftCard(idx);
+      }
+    },
+    onMicroShake: (mag, dur) => fx.addShake(mag, dur),
+    getPuckClientPos: (pid) => renderer.logicalToClient(state.players[pid].x, state.players[pid].y),
+    onAbsorptionPulse: (pid) => {
+      const p = state.players[pid];
+      const color = pid === 0 ? '#00E5FF' : '#FF2E63';
+      fx.spawnRing(p.x, p.y, 72, color, 0.34, 4);
+      fx.spawnParticles(p.x, p.y, 14, color, 90, 240, 2.5, 4.5, 0.28);
+    },
+  });
 
   const dispatchAudioAndBounties = (
     events: SimEvent[],
     loadouts: [EquippedLoadout, EquippedLoadout],
   ): void => {
+    const localSlot = getLocalSlot();
     for (const ev of events) {
       switch (ev.type) {
         case 'shoot':
@@ -104,7 +172,7 @@ async function bootstrap(): Promise<void> {
           } else {
             void audioManager.playSfx('hit');
           }
-          if (ev.attackerId === 0 && !ev.selfDamage && ev.bounces >= 1) {
+          if (ev.attackerId === localSlot && !ev.selfDamage && ev.bounces >= 1) {
             shopState.recordBountyProgress('overcharged_hits', 1);
           }
           break;
@@ -114,7 +182,7 @@ async function bootstrap(): Promise<void> {
         case 'parry': {
           const parrySfx = COSMETIC_MAP[loadouts[ev.playerId].parryFx].sfxOverride;
           void audioManager.playSfxOverride(parrySfx, 'parry');
-          if (ev.playerId === 0) {
+          if (ev.playerId === localSlot) {
             shopState.recordBountyProgress('parries', 1);
           }
           break;
@@ -128,13 +196,15 @@ async function bootstrap(): Promise<void> {
           if (currentMode === 'bot' && ev.playerId === 1) {
             botToastText = `BOT PICKED: ${CARD_MAP[ev.cardId].name}`;
             botToastTimer = 2.6;
+          } else if (currentMode === 'online' && ev.playerId !== localSlot) {
+            draftOverlay.showOpponentPickToast(CARD_MAP[ev.cardId].name, ev.playerId);
           }
           break;
         case 'round_start':
           bot.resetForRound();
           break;
         case 'round_end':
-          if (ev.winnerId === 0) {
+          if (ev.winnerId === localSlot) {
             shopState.recordBountyProgress('rounds_won', 1);
           }
           break;
@@ -146,11 +216,11 @@ async function bootstrap(): Promise<void> {
         case 'match_end':
           void audioManager.playSfx('victory');
           crazyGames.gameplayStop();
-          if (ev.winnerId === 0) {
+          if (ev.winnerId === localSlot) {
             shopState.recordBountyProgress('matches_won', 1);
           }
-          lastPayout = shopState.recordMatchResult(ev.winnerId === 0);
-          if (ev.winnerId === 0 || shopState.getCurrentStreak() >= 3) {
+          lastPayout = shopState.recordMatchResult(ev.winnerId === localSlot);
+          if (ev.winnerId === localSlot || shopState.getCurrentStreak() >= 3) {
             crazyGames.happytime();
           }
           animatedPayoutShards = 0;
@@ -161,7 +231,22 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const cancelOnline = (): void => {
+    quickplayHandle?.cancel();
+    quickplayHandle = null;
+    if (activeTransport) {
+      activeTransport.disconnect();
+      activeTransport = null;
+    }
+    crazyGames.leftRoom();
+    titleScreen.hideSearchingStatus();
+    titleScreen.closeFriendModal();
+  };
+
   const startMatch = (mode: GameMode, tier: BotTier): void => {
+    if (mode !== 'online') {
+      cancelOnline();
+    }
     currentMode = mode;
     bot.setTier(tier);
     bot.resetForRound();
@@ -171,12 +256,107 @@ async function bootstrap(): Promise<void> {
     lastPayout = null;
     animatedPayoutShards = 0;
     adBonusClaimedThisMatch = false;
+    draftOverlay.hideImmediate();
 
     state = createMatchState((Date.now() ^ state.tick) | 0);
     fx.resetForRound(state.players[0].hp, state.players[1].hp);
     input.resetAimDefaults();
     void audioManager.playSfx('ui_click');
     void audioManager.playBgm('duel');
+  };
+
+  const joinOnlineRoom = (roomId: string, isPrivateHost: boolean): void => {
+    cancelOnline();
+    currentMode = 'online';
+    lastPayout = null;
+    animatedPayoutShards = 0;
+    adBonusClaimedThisMatch = false;
+
+    const eq = shopState.getEquipped();
+    activeTransport = new PartyTransport(getConfiguredPartyHost(), {
+      onWelcome: (_slot, joinedRoomId, waiting) => {
+        if (waiting) {
+          crazyGames.setRoomState({
+            roomId: joinedRoomId,
+            isJoinable: true,
+            inviteParams: { roomId: joinedRoomId },
+          });
+          if (isPrivateHost) {
+            titleScreen.openFriendWaiting(joinedRoomId);
+          } else {
+            titleScreen.showSearchingStatus(`ROOM ${joinedRoomId} — WAITING...`);
+          }
+        }
+      },
+      onMatchStart: () => {
+        crazyGames.setRoomState({ roomId, isJoinable: false });
+        titleScreen.hideSearchingStatus();
+        titleScreen.closeFriendModal();
+        titleScreen.hide();
+        pauseScreen.hide();
+        lastPayout = null;
+        animatedPayoutShards = 0;
+        adBonusClaimedThisMatch = false;
+        draftOverlay.hideImmediate();
+        fx.resetForRound(100, 100);
+        input.resetAimDefaults();
+        void audioManager.playBgm('duel');
+      },
+      onEvents: (events) => {
+        const loadouts = getActiveLoadouts();
+        const hps: [number, number] = [state.players[0].hp, state.players[1].hp];
+        fx.handleSimEvents(events, hps, loadouts);
+        dispatchAudioAndBounties(events, loadouts);
+      },
+      onOpponentDisconnected: (grace) => {
+        showGlobalToast(`OPPONENT DISCONNECTED (${grace}s)...`);
+      },
+      onOpponentReconnected: () => {
+        showGlobalToast('OPPONENT RECONNECTED!');
+      },
+      onOpponentForfeit: () => {
+        showGlobalToast('OPPONENT LEFT — RETURNING TO MENU');
+        cancelOnline();
+        draftOverlay.hideImmediate();
+        void audioManager.playBgm('menu');
+        titleScreen.show();
+      },
+      onRoomFull: () => {
+        showGlobalToast('ROOM IS FULL');
+        cancelOnline();
+      },
+      onFallbackToBot: (reason) => {
+        showGlobalToast(reason);
+        cancelOnline();
+        titleScreen.hide();
+        startMatch('bot', 'SHARP');
+      },
+    });
+
+    activeTransport.connect(roomId, localUsername, {
+      skin: eq.skin,
+      trail: eq.trail,
+      killFx: eq.killFx,
+      parryFx: eq.parryFx,
+    });
+  };
+
+  const startQuickplay = (): void => {
+    cancelOnline();
+    titleScreen.showSearchingStatus('SEARCHING FOR OPPONENT...');
+    quickplayHandle = startQuickplaySearch(getConfiguredPartyHost(), {
+      onMatched: (roomId) => {
+        quickplayHandle = null;
+        joinOnlineRoom(roomId, false);
+      },
+      onBackfillBot: (reason) => {
+        quickplayHandle = null;
+        showGlobalToast(reason);
+        titleScreen.hideSearchingStatus();
+        titleScreen.hide();
+        startMatch('bot', 'SHARP');
+      },
+    });
   };
 
   const shopModal = new ShopModal(shopState, store, () => {
@@ -190,10 +370,17 @@ async function bootstrap(): Promise<void> {
       void audioManager.playSfx('ui_click');
     },
     onRestart: () => {
-      startMatch(currentMode, bot.getTier());
+      if (currentMode === 'online') {
+        activeTransport?.requestRematch();
+        showGlobalToast('REMATCH REQUESTED');
+      } else {
+        startMatch(currentMode, bot.getTier());
+      }
     },
     onMainMenu: () => {
       void audioManager.playSfx('ui_click');
+      cancelOnline();
+      draftOverlay.hideImmediate();
       void audioManager.playBgm('menu');
       titleScreen.show();
     },
@@ -203,6 +390,18 @@ async function bootstrap(): Promise<void> {
     onStartMatch: (mode, tier) => {
       pauseScreen.hide();
       startMatch(mode, tier);
+    },
+    onQuickplay: () => {
+      startQuickplay();
+    },
+    onCreateFriendRoom: (roomId) => {
+      joinOnlineRoom(roomId, true);
+    },
+    onJoinFriendRoom: (roomId) => {
+      joinOnlineRoom(roomId, false);
+    },
+    onCancelOnline: () => {
+      cancelOnline();
     },
     onTierChange: (tier) => {
       bot.setTier(tier);
@@ -268,7 +467,12 @@ async function bootstrap(): Promise<void> {
       if (state.phase === 'MATCH_OVER') {
         if (pointInRect(lx, ly, renderer.rematchButtonRect)) {
           runBetweenMatchTransition(() => {
-            startMatch(currentMode, bot.getTier());
+            if (currentMode === 'online' && activeTransport) {
+              activeTransport.requestRematch();
+              showGlobalToast('WAITING FOR OPPONENT REMATCH...');
+            } else {
+              startMatch(currentMode, bot.getTier());
+            }
           });
           return true;
         }
@@ -280,6 +484,8 @@ async function bootstrap(): Promise<void> {
         if (pointInRect(lx, ly, renderer.menuButtonRect)) {
           void audioManager.playSfx('ui_click');
           runBetweenMatchTransition(() => {
+            cancelOnline();
+            draftOverlay.hideImmediate();
             void audioManager.playBgm('menu');
             titleScreen.show();
           });
@@ -304,7 +510,12 @@ async function bootstrap(): Promise<void> {
         state.phase === 'MATCH_OVER'
       ) {
         runBetweenMatchTransition(() => {
-          startMatch(currentMode, bot.getTier());
+          if (currentMode === 'online' && activeTransport) {
+            activeTransport.requestRematch();
+            showGlobalToast('WAITING FOR OPPONENT REMATCH...');
+          } else {
+            startMatch(currentMode, bot.getTier());
+          }
         });
       }
     },
@@ -313,12 +524,47 @@ async function bootstrap(): Promise<void> {
   input.refreshDeviceDetection();
   void crazyGames.getUser().then((user) => {
     if (user?.username) {
-      titleScreen.setUsername(user.username);
+      localUsername = user.username.trim().slice(0, 16).toUpperCase();
+      titleScreen.setUsername(localUsername);
     }
+  });
+
+  // CrazyGames "Play with Friends" boot & mid-session invite listeners
+  const inviteRoom = crazyGames.getInviteRoomId();
+  if (inviteRoom) {
+    joinOnlineRoom(inviteRoom, false);
+  } else if (crazyGames.isInstantMultiplayer()) {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    joinOnlineRoom(code, true);
+  }
+  crazyGames.addJoinRoomListener((roomId) => {
+    joinOnlineRoom(roomId, false);
   });
 
   window.addEventListener('keydown', (e) => {
     if (adPlaying) return;
+    if (draftOverlay.isVisible() && state.phase === 'DRAFT') {
+      const localSlot = getLocalSlot();
+      const isLocalDrafter =
+        state.draftPlayerId !== null &&
+        (currentMode === 'local2p' || state.draftPlayerId === localSlot);
+      if (isLocalDrafter) {
+        if (e.code === 'Digit1' || e.code === 'Numpad1') {
+          draftOverlay.triggerPickAnimation(0);
+          return;
+        }
+        if (e.code === 'Digit2' || e.code === 'Numpad2') {
+          draftOverlay.triggerPickAnimation(1);
+          return;
+        }
+        if (e.code === 'Digit3' || e.code === 'Numpad3') {
+          draftOverlay.triggerPickAnimation(2);
+          return;
+        }
+      }
+    }
     if (e.code === 'Escape') {
       if (shopModal.isVisible()) {
         shopModal.hide();
@@ -363,6 +609,7 @@ async function bootstrap(): Promise<void> {
 
     if (titleScreen.isVisible()) {
       crazyGames.gameplayStop();
+      draftOverlay.hideImmediate();
       // Live muted Bot vs Bot attract mode behind Title Screen
       attractAccumulator += rawDt;
       while (attractAccumulator >= FIXED_DT) {
@@ -401,8 +648,21 @@ async function bootstrap(): Promise<void> {
     }
 
     const loadouts = getActiveLoadouts();
+    const playerNames = getPlayerNames();
+    const localSlot = getLocalSlot();
+    let aimingFlags = input.getAimingFlags();
 
-    if (activePlay) {
+    if (currentMode === 'online' && activeTransport) {
+      if (activePlay) {
+        const localInput = input.sampleInputs(state)[0];
+        activeTransport.sendInput(localInput);
+        const interp = activeTransport.getInterpolatedGameState(localInput.aimAngle, now);
+        if (interp) {
+          state = interp;
+        }
+        aimingFlags = localSlot === 0 ? [aimingFlags[0], false] : [false, aimingFlags[0]];
+      }
+    } else if (activePlay) {
       if (fx.hitstopTimer > 0) {
         fx.hitstopTimer = Math.max(0, fx.hitstopTimer - rawDt);
       } else {
@@ -427,6 +687,29 @@ async function bootstrap(): Promise<void> {
       }
     }
 
+    const isDraft = state.phase === 'DRAFT';
+    const isLocalDrafter =
+      isDraft &&
+      state.draftPlayerId !== null &&
+      (currentMode === 'local2p' || state.draftPlayerId === localSlot);
+    const drafterLabel =
+      state.draftPlayerId !== null
+        ? currentMode === 'online'
+          ? playerNames[state.draftPlayerId]
+          : currentMode === 'bot' && state.draftPlayerId === 1
+            ? 'BOT'
+            : `PLAYER ${state.draftPlayerId + 1}`
+        : 'OPPONENT';
+
+    draftOverlay.sync(
+      isDraft && !pauseScreen.isVisible() && !shopModal.isVisible(),
+      state.draftPlayerId,
+      state.draftChoices,
+      state.draftTimer,
+      isLocalDrafter,
+      drafterLabel,
+    );
+
     let payoutSummary: string | null = null;
     if (lastPayout) {
       const streakStr =
@@ -441,7 +724,7 @@ async function bootstrap(): Promise<void> {
       fx,
       audioManager.isMuted(),
       input.getTouchOverlayState(),
-      input.getAimingFlags(),
+      aimingFlags,
       {
         isBotMatch: currentMode === 'bot',
         botToast:
@@ -449,6 +732,8 @@ async function bootstrap(): Promise<void> {
             ? { text: botToastText, alpha: Math.min(1, botToastTimer / 0.5) }
             : null,
         showTouchOverlay: activePlay,
+        hideCanvasDraft: true,
+        playerNames,
         loadouts,
         payoutSummary,
       },

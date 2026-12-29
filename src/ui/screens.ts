@@ -1,5 +1,6 @@
 import type { BotTier } from '../ai/bot';
 import { audioManager } from '../audio/audioManager';
+import { crazyGames } from '../platform/crazygames';
 import type { PurchaseProvider } from '../platform/store';
 import {
   createDeathMorphEffect,
@@ -26,10 +27,14 @@ import {
   type TrailId,
 } from './shopState';
 
-export type GameMode = 'bot' | 'local2p';
+export type GameMode = 'bot' | 'local2p' | 'online';
 
 export interface TitleScreenCallbacks {
   onStartMatch: (mode: GameMode, botTier: BotTier) => void;
+  onQuickplay: () => void;
+  onCreateFriendRoom: (roomId: string) => void;
+  onJoinFriendRoom: (roomId: string) => void;
+  onCancelOnline: () => void;
   onTierChange?: (tier: BotTier) => void;
   onOpenShop: () => void;
 }
@@ -504,6 +509,7 @@ export class TitleScreen {
   private root: HTMLDivElement;
   private shop: ShopStateManager;
   private store: PurchaseProvider;
+  private callbacks: TitleScreenCallbacks;
   private selectedTier: BotTier = 'SHARP';
   private tierButtons = new Map<BotTier, HTMLButtonElement>();
 
@@ -517,6 +523,13 @@ export class TitleScreen {
   private bountiesModal!: HTMLDivElement;
   private mixerPopover!: HTMLDivElement;
   private rulesModal!: HTMLDivElement;
+  private statusPill!: HTMLDivElement;
+  private statusText!: HTMLSpanElement;
+  private friendModal!: HTMLDivElement;
+  private friendCodeText!: HTMLDivElement;
+  private friendWaitingBox!: HTMLDivElement;
+  private friendSetupBox!: HTMLDivElement;
+  private currentFriendRoomId = '';
 
   private miniCanvas!: HTMLCanvasElement;
   private miniAnimId = 0;
@@ -529,6 +542,7 @@ export class TitleScreen {
     injectSharedUiStyles();
     this.shop = shop;
     this.store = store;
+    this.callbacks = callbacks;
 
     this.root = document.createElement('div');
     this.root.id = 'rd-title-screen';
@@ -634,10 +648,28 @@ export class TitleScreen {
     const btnRow = document.createElement('div');
     btnRow.className = 'rd-btn-row';
 
+    const quickplayBtn = document.createElement('button');
+    quickplayBtn.type = 'button';
+    quickplayBtn.className = 'rd-menu-btn';
+    quickplayBtn.textContent = 'QUICKPLAY (1v1)';
+    quickplayBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      callbacks.onQuickplay();
+    });
+
+    const friendBtn = document.createElement('button');
+    friendBtn.type = 'button';
+    friendBtn.className = 'rd-menu-btn rd-menu-btn--secondary';
+    friendBtn.textContent = 'PLAY WITH FRIEND';
+    friendBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      this.openFriendSetup();
+    });
+
     const botBtn = document.createElement('button');
     botBtn.type = 'button';
     botBtn.className = 'rd-menu-btn';
-    botBtn.textContent = 'PLAY (vs BOT)';
+    botBtn.textContent = 'VS BOT';
     botBtn.addEventListener('click', () => {
       this.hide();
       callbacks.onStartMatch('bot', this.selectedTier);
@@ -674,14 +706,40 @@ export class TitleScreen {
       this.bountiesModal.classList.remove('rd-hidden');
     });
 
+    btnRow.appendChild(quickplayBtn);
+    btnRow.appendChild(friendBtn);
     btnRow.appendChild(botBtn);
     btnRow.appendChild(localBtn);
     btnRow.appendChild(shopBtn);
     btnRow.appendChild(bountiesDrawerBtn);
 
+    // Searching / Room Status Pill
+    this.statusPill = document.createElement('div');
+    this.statusPill.className = 'rd-card-panel rd-hidden';
+    this.statusPill.style.cssText =
+      'flex-direction:row;align-items:center;gap:12px;border-color:#00E5FF;padding:8px 14px;';
+    this.statusText = document.createElement('span');
+    this.statusText.style.cssText = 'font-family:var(--font-game);font-size:15px;color:#00E5FF;';
+    const cancelSearchBtn = document.createElement('button');
+    cancelSearchBtn.type = 'button';
+    cancelSearchBtn.className = 'rd-mini-btn';
+    cancelSearchBtn.style.borderColor = '#FF2E63';
+    cancelSearchBtn.style.color = '#FF2E63';
+    cancelSearchBtn.textContent = 'CANCEL';
+    cancelSearchBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      this.hideSearchingStatus();
+      callbacks.onCancelOnline();
+    });
+    this.statusPill.appendChild(this.statusText);
+    this.statusPill.appendChild(cancelSearchBtn);
+
+    this.friendModal = this.buildFriendModal();
+
     heroCol.appendChild(logo);
-    heroCol.appendChild(tierRow);
     heroCol.appendChild(btnRow);
+    heroCol.appendChild(tierRow);
+    heroCol.appendChild(this.statusPill);
 
     // Side Column (Desktop / Landscape)
     const sideCol = document.createElement('div');
@@ -872,6 +930,176 @@ export class TitleScreen {
 
   public setUsername(name: string): void {
     this.usernameLabel.textContent = name.trim() ? name.toUpperCase().slice(0, 16) : 'PLAYER 1';
+  }
+
+  public showSearchingStatus(text: string): void {
+    this.statusText.textContent = text;
+    this.statusPill.classList.remove('rd-hidden');
+  }
+
+  public hideSearchingStatus(): void {
+    this.statusPill.classList.add('rd-hidden');
+  }
+
+  public openFriendSetup(): void {
+    this.friendSetupBox.classList.remove('rd-hidden');
+    this.friendWaitingBox.classList.add('rd-hidden');
+    this.friendModal.classList.remove('rd-hidden');
+  }
+
+  public openFriendWaiting(roomId: string): void {
+    this.currentFriendRoomId = roomId;
+    this.friendCodeText.textContent = roomId;
+    this.friendSetupBox.classList.add('rd-hidden');
+    this.friendWaitingBox.classList.remove('rd-hidden');
+    this.friendModal.classList.remove('rd-hidden');
+  }
+
+  public closeFriendModal(): void {
+    this.friendModal.classList.add('rd-hidden');
+  }
+
+  private generateRoomCode(): string {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let out = '';
+    for (let i = 0; i < 6; i++) {
+      out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return out;
+  }
+
+  private buildFriendModal(): HTMLDivElement {
+    const modal = document.createElement('div');
+    modal.className = 'rd-modal-backdrop rd-hidden';
+
+    const box = document.createElement('div');
+    box.className = 'rd-modal-box';
+    box.style.width = 'min(94vw, 440px)';
+
+    const head = document.createElement('div');
+    head.className = 'rd-panel-head';
+    head.innerHTML = '<span>PLAY WITH FRIEND</span>';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'rd-mini-btn';
+    closeBtn.textContent = 'CLOSE';
+    closeBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      modal.classList.add('rd-hidden');
+      this.callbacks.onCancelOnline();
+    });
+    head.appendChild(closeBtn);
+
+    // Setup view: Create Room OR Join Code
+    this.friendSetupBox = document.createElement('div');
+    this.friendSetupBox.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+
+    const createBtn = document.createElement('button');
+    createBtn.type = 'button';
+    createBtn.className = 'rd-menu-btn';
+    createBtn.textContent = 'CREATE ROOM';
+    createBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      const code = this.generateRoomCode();
+      this.openFriendWaiting(code);
+      this.callbacks.onCreateFriendRoom(code);
+    });
+
+    const divider = document.createElement('div');
+    divider.style.cssText =
+      'text-align:center;font-family:var(--font-game);font-size:13px;color:#9BA4B8;';
+    divider.textContent = '— OR JOIN BY CODE —';
+
+    const joinRow = document.createElement('div');
+    joinRow.style.cssText = 'display:flex;gap:8px;align-items:center;';
+
+    const codeInput = document.createElement('input');
+    codeInput.type = 'text';
+    codeInput.maxLength = 6;
+    codeInput.placeholder = '6-CHAR CODE';
+    codeInput.style.cssText =
+      'flex:1;min-height:44px;background:#090A0E;border:2px solid #2D3448;color:#FFFFFF;font-family:var(--font-game);font-size:18px;padding:0 12px;text-transform:uppercase;letter-spacing:0.15em;';
+    codeInput.addEventListener('input', () => {
+      codeInput.value = codeInput.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    });
+
+    const joinBtn = document.createElement('button');
+    joinBtn.type = 'button';
+    joinBtn.className = 'rd-menu-btn rd-menu-btn--secondary';
+    joinBtn.style.padding = '8px 16px';
+    joinBtn.textContent = 'JOIN';
+    joinBtn.addEventListener('click', () => {
+      const code = codeInput.value.trim().toUpperCase();
+      if (code.length < 4) {
+        showGlobalToast('ENTER A VALID ROOM CODE');
+        return;
+      }
+      void audioManager.playSfx('ui_click');
+      modal.classList.add('rd-hidden');
+      this.showSearchingStatus(`JOINING ROOM ${code}...`);
+      this.callbacks.onJoinFriendRoom(code);
+    });
+
+    joinRow.appendChild(codeInput);
+    joinRow.appendChild(joinBtn);
+    this.friendSetupBox.appendChild(createBtn);
+    this.friendSetupBox.appendChild(divider);
+    this.friendSetupBox.appendChild(joinRow);
+
+    // Waiting view: Room Code + Copy Invite Link
+    this.friendWaitingBox = document.createElement('div');
+    this.friendWaitingBox.className = 'rd-hidden';
+    this.friendWaitingBox.style.cssText =
+      'display:flex;flex-direction:column;align-items:center;gap:10px;';
+
+    const waitLabel = document.createElement('div');
+    waitLabel.style.cssText = 'font-family:var(--font-game);font-size:14px;color:#00E5FF;';
+    waitLabel.textContent = 'WAITING FOR FRIEND...';
+
+    this.friendCodeText = document.createElement('div');
+    this.friendCodeText.style.cssText =
+      'font-family:var(--font-game);font-size:32px;letter-spacing:0.22em;color:#FFB800;background:#090A0E;border:2px solid #FFB800;padding:8px 18px;';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'rd-menu-btn rd-menu-btn--amber';
+    copyBtn.style.width = '100%';
+    copyBtn.textContent = 'COPY INVITE LINK';
+    copyBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      const link = crazyGames.createInviteLink(this.currentFriendRoomId);
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(link).then(() => {
+          showGlobalToast('INVITE LINK COPIED!');
+        });
+      } else {
+        showGlobalToast(`CODE: ${this.currentFriendRoomId}`);
+      }
+    });
+
+    const cancelWaitBtn = document.createElement('button');
+    cancelWaitBtn.type = 'button';
+    cancelWaitBtn.className = 'rd-mini-btn';
+    cancelWaitBtn.style.borderColor = '#FF2E63';
+    cancelWaitBtn.style.color = '#FF2E63';
+    cancelWaitBtn.textContent = 'CANCEL ROOM';
+    cancelWaitBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      modal.classList.add('rd-hidden');
+      this.callbacks.onCancelOnline();
+    });
+
+    this.friendWaitingBox.appendChild(waitLabel);
+    this.friendWaitingBox.appendChild(this.friendCodeText);
+    this.friendWaitingBox.appendChild(copyBtn);
+    this.friendWaitingBox.appendChild(cancelWaitBtn);
+
+    box.appendChild(head);
+    box.appendChild(this.friendSetupBox);
+    box.appendChild(this.friendWaitingBox);
+    modal.appendChild(box);
+    document.body.appendChild(modal);
+    return modal;
   }
 
   private renderBountyRows(container: HTMLDivElement): void {

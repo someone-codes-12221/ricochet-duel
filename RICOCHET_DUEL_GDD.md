@@ -71,6 +71,8 @@ To keep rounds brisk and prevent stalemates without intrusive popups:
 
 Implement all 15 cards as data-driven modifier objects in `src/sim/cards.ts`. Every card has an `id`, `name`, `tag` (`OFFENSE` | `PHYSICS` | `DEFENSE` | `MOBILITY`), concise 1-line description (<= 10 words), and stack limit.
 
+- **CRT Glitch Materialize Draft (`src/ui/draftOverlay.ts`):** Cards enter with a 3-slice chromatic materialize (`75ms` stagger), `200ms` symbol-scramble title decode, hover/focus chromatic jitter & corner bracket tightening, and a `360ms` CRT horizontal light-beam exit that streaks into the picking player's puck. Remote opponents see a non-blocking `OPPONENT DRAFTING...` banner followed by a glitch-decoded `ENEMY EQUIPPED: <CARD>` toast.
+
 | # | Card Name | Tag | Exact Mechanical Effect | Max Stacks |
 |---|---|---|---|---|
 | 1 | **MITOSIS** | OFFENSE | Bullet splits into 2 shots (±18°) on its 1st bounce (70% dmg each) | 2 |
@@ -293,7 +295,8 @@ Build strictly one milestone at a time. After completing each milestone, run `np
 - **Milestone 5 — CrazyGames SDK v3 & Mobile Readiness (COMPLETED):**
   - Integrated `src/platform/crazygames.ts` (init, lifecycle hooks, midgame/rewarded ads with audio mute/pause, cloud save, systemInfo-gated touch joysticks, Phase 2 invite stubs) and upgraded all 24 cosmetics (including 4 Mythic items).
   - Verified readability inside an `800 × 450` viewport and confirmed `dist/` uses strictly relative paths.
-- **Milestone 6 (Phase 2 — Online Multiplayer):**
-  - Implement `PartyKitTransport` using the unchanged `src/sim/` engine on an authoritative PartyKit room, plus CrazyGames `inviteLink` room joins and 3-second Smart Bot backfill if no human opponent joins.
+- **Milestone 6 (Phase 2 — Online Multiplayer — COMPLETED):**
+  - Implemented `server/` using Cloudflare Workers Free Tier (`new_sqlite_classes: ["DuelRoom", "Matchmaker"]` in `server/wrangler.jsonc`), `partyserver`, `60Hz` authoritative `src/sim/` execution with `20Hz` state snapshots, `4.5s` Quickplay Bot backfill, same-room rematch, and `4s` disconnect grace.
+  - Implemented `PartyTransport` (`partysocket`) in `src/net/partyTransport.ts` with `20Hz` input throttling, `60ms` interpolation buffer, cosmetic/username sync, offline Bot fallback, and CrazyGames SDK v3 "Play with Friends" (`getInviteParam`, `isInstantMultiplayer`, `inviteLink`, `updateRoom`, `leftRoom`, `addJoinRoomListener`).
 
 Start now by confirming you understand the architecture constraints, then execute **Milestone 1** only.
