@@ -1,0 +1,282 @@
+import type { StorageAdapter } from '../ui/shopState';
+
+export interface CrazyGamesUser {
+  username: string;
+  profilePictureUrl?: string;
+}
+
+export interface AdCallbacks {
+  adStarted?: () => void;
+  adFinished?: () => void;
+  adError?: (error: unknown) => void;
+}
+
+interface CrazyGamesSdkV3 {
+  environment?: 'crazygames' | 'local' | 'disabled';
+  init(): Promise<void>;
+  game: {
+    loadingStart(): void;
+    loadingStop(): void;
+    gameplayStart(): void;
+    gameplayStop(): void;
+    happytime(): void;
+    getInviteParam?(param: string): string | null;
+    inviteLink?(params: Record<string, string>): string;
+    updateRoom?(room: Record<string, unknown>): void;
+  };
+  ad: {
+    requestAd(type: 'midgame' | 'rewarded', callbacks: AdCallbacks): void;
+  };
+  user: {
+    isUserAccountAvailable: boolean;
+    getUser(): Promise<CrazyGamesUser | null>;
+    systemInfo?: {
+      device?: {
+        type?: 'desktop' | 'tablet' | 'mobile';
+      };
+    };
+  };
+  data: {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+  };
+}
+
+declare global {
+  interface Window {
+    CrazyGames?: {
+      SDK?: CrazyGamesSdkV3;
+    };
+  }
+}
+
+const MIDGAME_COOLDOWN_MS = 180_000; // 3-minute minimum client cooldown
+
+class CrazyGamesPlatform {
+  private initialized = false;
+  private available = false;
+  private gameplayActive = false;
+  private lastMidgameAdAt = -Infinity;
+
+  private getSdk(): CrazyGamesSdkV3 | null {
+    try {
+      const sdk = window.CrazyGames?.SDK;
+      if (!sdk) return null;
+      if (sdk.environment === 'disabled') return null;
+      return sdk;
+    } catch {
+      return null;
+    }
+  }
+
+  public isAvailable(): boolean {
+    return this.available && this.getSdk() !== null;
+  }
+
+  public async init(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+    const sdk = this.getSdk();
+    if (!sdk) {
+      this.available = false;
+      return;
+    }
+    try {
+      await sdk.init();
+      this.available = sdk.environment !== 'disabled';
+    } catch {
+      this.available = false;
+    }
+  }
+
+  public loadingStart(): void {
+    const sdk = this.getSdk();
+    if (!sdk) return;
+    try {
+      sdk.game.loadingStart();
+    } catch {
+      // Ignore in local/offline environments
+    }
+  }
+
+  public loadingStop(): void {
+    const sdk = this.getSdk();
+    if (!sdk) return;
+    try {
+      sdk.game.loadingStop();
+    } catch {
+      // Ignore in local/offline environments
+    }
+  }
+
+  public gameplayStart(): void {
+    if (this.gameplayActive) return;
+    this.gameplayActive = true;
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) return;
+    try {
+      sdk.game.gameplayStart();
+    } catch {
+      // Ignore
+    }
+  }
+
+  public gameplayStop(): void {
+    if (!this.gameplayActive) return;
+    this.gameplayActive = false;
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) return;
+    try {
+      sdk.game.gameplayStop();
+    } catch {
+      // Ignore
+    }
+  }
+
+  public happytime(): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) return;
+    try {
+      sdk.game.happytime();
+    } catch {
+      // Ignore
+    }
+  }
+
+  public requestMidgameAd(callbacks: AdCallbacks = {}): boolean {
+    const now = Date.now();
+    if (now - this.lastMidgameAdAt < MIDGAME_COOLDOWN_MS) {
+      return false;
+    }
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) {
+      return false;
+    }
+    this.lastMidgameAdAt = now;
+    this.gameplayStop();
+    try {
+      sdk.ad.requestAd('midgame', {
+        adStarted: () => callbacks.adStarted?.(),
+        adFinished: () => callbacks.adFinished?.(),
+        adError: (err) => callbacks.adError?.(err),
+      });
+      return true;
+    } catch (err) {
+      callbacks.adError?.(err);
+      return false;
+    }
+  }
+
+  public requestRewardedAd(callbacks: AdCallbacks): boolean {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) {
+      return false;
+    }
+    this.gameplayStop();
+    try {
+      sdk.ad.requestAd('rewarded', {
+        adStarted: () => callbacks.adStarted?.(),
+        adFinished: () => callbacks.adFinished?.(),
+        adError: (err) => callbacks.adError?.(err),
+      });
+      return true;
+    } catch (err) {
+      callbacks.adError?.(err);
+      return false;
+    }
+  }
+
+  public async getUser(): Promise<CrazyGamesUser | null> {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) return null;
+    try {
+      if (!sdk.user.isUserAccountAvailable) return null;
+      return await sdk.user.getUser();
+    } catch {
+      return null;
+    }
+  }
+
+  public createCloudStorageAdapter(): StorageAdapter {
+    return {
+      getItem: (key: string): string | null => {
+        const sdk = this.getSdk();
+        if (sdk && this.available) {
+          try {
+            const cloudVal = sdk.data.getItem(key);
+            if (cloudVal !== null && cloudVal !== undefined) {
+              return cloudVal;
+            }
+          } catch {
+            // Fall through to localStorage
+          }
+        }
+        try {
+          return localStorage.getItem(key);
+        } catch {
+          return null;
+        }
+      },
+      setItem: (key: string, value: string): void => {
+        try {
+          localStorage.setItem(key, value);
+        } catch {
+          // Ignore localStorage quota/restriction errors
+        }
+        const sdk = this.getSdk();
+        if (sdk && this.available) {
+          try {
+            sdk.data.setItem(key, value);
+          } catch {
+            // Ignore cloud save errors
+          }
+        }
+      },
+    };
+  }
+
+  public isMobileOrTabletDevice(): boolean {
+    const sdk = this.getSdk();
+    const deviceType = sdk?.user?.systemInfo?.device?.type;
+    if (deviceType === 'mobile' || deviceType === 'tablet') {
+      return true;
+    }
+    if (deviceType === 'desktop') {
+      return false;
+    }
+    return window.matchMedia('(pointer: coarse)').matches;
+  }
+
+  // Phase 2 Invite / Multiplayer Scaffolding
+  public getInviteRoomId(): string | null {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.getInviteParam) return null;
+    try {
+      return sdk.game.getInviteParam('roomId');
+    } catch {
+      return null;
+    }
+  }
+
+  public createInviteLink(roomId: string): string | null {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.inviteLink) return null;
+    try {
+      return sdk.game.inviteLink({ roomId });
+    } catch {
+      return null;
+    }
+  }
+
+  public setRoomState(room: Record<string, unknown>): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.updateRoom) return;
+    try {
+      sdk.game.updateRoom(room);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export const crazyGames = new CrazyGamesPlatform();

@@ -1,3 +1,4 @@
+import { crazyGames } from '../platform/crazygames';
 import type { ViewportTransform } from '../render/canvas';
 import type { TouchOverlayState } from '../render/touchOverlay';
 import type { GameState, PlayerInput } from '../sim/types';
@@ -72,10 +73,14 @@ export class InputController {
     this.onCanvasClick = callbacks.onCanvasClick;
     this.onRematchKey = callbacks.onRematchKey;
 
-    this.touchUiEnabled = window.matchMedia('(pointer: coarse)').matches;
+    this.touchUiEnabled = crazyGames.isMobileOrTabletDevice();
 
     this.bindKeyboard();
     this.bindPointerEvents();
+  }
+
+  public refreshDeviceDetection(): void {
+    this.touchUiEnabled = crazyGames.isMobileOrTabletDevice();
   }
 
   private bindKeyboard(): void {

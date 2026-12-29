@@ -1,4 +1,7 @@
+import { audioManager } from '../audio/audioManager';
+import { showGlobalToast } from '../ui/screens';
 import type { ShopStateManager } from '../ui/shopState';
+import { crazyGames } from './crazygames';
 
 export type PurchaseMethod = 'shards' | 'rewarded_ad' | 'xsolla_iap';
 
@@ -26,9 +29,79 @@ export interface PurchaseProvider {
   purchaseIapSku?(skuId: string): Promise<boolean>;
 }
 
+export interface AdPauseHooks {
+  onAdPause: () => void;
+  onAdResume: () => void;
+}
+
 /**
- * Local dev / pre-SDK PurchaseProvider.
- * Milestone 5 will plug CrazyGames SDK v3 Rewarded Ads into this exact interface.
+ * CrazyGames SDK v3 PurchaseProvider with clean local fallback when SDK is unavailable.
+ */
+export class CrazyGamesPurchaseProvider implements PurchaseProvider {
+  public readonly method: PurchaseMethod = 'rewarded_ad';
+  private shop: ShopStateManager;
+  private hooks: AdPauseHooks;
+
+  constructor(shop: ShopStateManager, hooks: AdPauseHooks) {
+    this.shop = shop;
+    this.hooks = hooks;
+  }
+
+  private grantPlacement(placement: RewardedAdPlacement): void {
+    if (placement === 'shards_100') {
+      this.shop.addShards(100);
+    } else if (placement === 'mythic_trial') {
+      this.shop.activateMythicTrial();
+    }
+  }
+
+  public requestRewardedAd(
+    placement: RewardedAdPlacement,
+    onGranted: () => void,
+    onCancelled?: () => void,
+  ): void {
+    if (!crazyGames.isAvailable()) {
+      // Local dev / offline fallback
+      this.grantPlacement(placement);
+      onGranted();
+      return;
+    }
+
+    const started = crazyGames.requestRewardedAd({
+      adStarted: () => {
+        this.hooks.onAdPause();
+        audioManager.pauseAll();
+      },
+      adFinished: () => {
+        audioManager.resumeAll();
+        this.hooks.onAdResume();
+        this.grantPlacement(placement);
+        onGranted();
+      },
+      adError: () => {
+        audioManager.resumeAll();
+        this.hooks.onAdResume();
+        showGlobalToast('AD UNAVAILABLE — TRY AGAIN');
+        onCancelled?.();
+      },
+    });
+
+    if (!started) {
+      showGlobalToast('AD UNAVAILABLE — TRY AGAIN');
+      onCancelled?.();
+    }
+  }
+
+  public async purchaseIapSku(skuId: string): Promise<boolean> {
+    const sku = STUB_XSOLLA_SKUS.find((s) => s.skuId === skuId);
+    if (!sku) return false;
+    // Stubbed for future Xsolla IAP integration on CrazyGames Full Launch
+    return false;
+  }
+}
+
+/**
+ * Standalone local mock provider (useful in unit tests or headless environments).
  */
 export class LocalMockPurchaseProvider implements PurchaseProvider {
   public readonly method: PurchaseMethod = 'rewarded_ad';
@@ -53,7 +126,6 @@ export class LocalMockPurchaseProvider implements PurchaseProvider {
   public async purchaseIapSku(skuId: string): Promise<boolean> {
     const sku = STUB_XSOLLA_SKUS.find((s) => s.skuId === skuId);
     if (!sku) return false;
-    // Stubbed for future Xsolla IAP integration
     return false;
   }
 }

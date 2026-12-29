@@ -3,9 +3,12 @@ import { audioManager } from '../audio/audioManager';
 import type { PurchaseProvider } from '../platform/store';
 import {
   createDeathMorphEffect,
+  paintBulletHead,
   paintBulletTrail,
   paintDeathMorph,
+  paintParryBurst,
   paintPuckSkin,
+  spawnBounceStamp,
   triggerKillFx,
   triggerParryFx,
 } from '../render/cosmetics';
@@ -451,6 +454,34 @@ function injectSharedUiStyles(): void {
     .rd-shop-action-btn--equip { background: #00E5FF; color: #090A0E; }
     .rd-shop-action-btn--equipped { background: #182C25; color: #2EE59D; border-color: #2EE59D; cursor: default; }
     .rd-shop-action-btn--locked { background: #1B1F2A; color: #7D879E; border-color: #3A4258; cursor: not-allowed; }
+    .rd-mythic-badge {
+      display: inline-block;
+      font-family: var(--font-menu-solid);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      padding: 1px 6px;
+      background: linear-gradient(90deg, #FFB800, #FF2E93);
+      color: #090A0E;
+      border: 1px solid #FFFFFF;
+      box-shadow: -1px 0 0 #00E5FF, 1px 0 0 #FF2E93;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+    .rd-toast {
+      position: fixed;
+      bottom: max(20px, env(safe-area-inset-bottom));
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 90;
+      background: #111319;
+      color: #FFB800;
+      border: 2px solid #FFB800;
+      box-shadow: 4px 4px 0 #090A0E;
+      padding: 8px 16px;
+      font-family: var(--font-game);
+      font-size: 15px;
+      pointer-events: none;
+    }
 
     @media (max-width: 680px) and (orientation: portrait) {
       .rd-shop-body {
@@ -478,6 +509,7 @@ export class TitleScreen {
 
   private shardsLabel!: HTMLSpanElement;
   private streakLabel!: HTMLSpanElement;
+  private usernameLabel!: HTMLSpanElement;
   private shopDot!: HTMLSpanElement;
   private loadoutText!: HTMLDivElement;
   private bountiesContainer!: HTMLDivElement;
@@ -509,6 +541,15 @@ export class TitleScreen {
     const leftTop = document.createElement('div');
     leftTop.className = 'rd-topbar-group';
 
+    const userBadge = document.createElement('div');
+    userBadge.className = 'rd-pill-btn';
+    userBadge.style.cursor = 'default';
+    userBadge.style.borderColor = '#2D3448';
+    userBadge.style.color = '#00E5FF';
+    this.usernameLabel = document.createElement('span');
+    this.usernameLabel.textContent = 'PLAYER 1';
+    userBadge.appendChild(this.usernameLabel);
+
     const shardsBtn = document.createElement('button');
     shardsBtn.type = 'button';
     shardsBtn.className = 'rd-pill-btn rd-pill-shards';
@@ -524,6 +565,7 @@ export class TitleScreen {
     this.streakLabel = document.createElement('span');
     streakBadge.appendChild(this.streakLabel);
 
+    leftTop.appendChild(userBadge);
     leftTop.appendChild(shardsBtn);
     leftTop.appendChild(streakBadge);
 
@@ -812,16 +854,24 @@ export class TitleScreen {
           for (let i = 0; i < 6; i++) {
             trailPts.push({ x: 20 + i * 13, y: 26 + Math.sin(t * 4 + i * 0.5) * 3 });
           }
-          paintBulletTrail(ctx, eq.trail, trailPts, '#FFB800', 5, true, t);
+          paintBulletTrail(ctx, eq.trail, trailPts, '#FFB800', 5, 2, t);
+          paintBulletHead(ctx, eq.trail, trailPts[5].x, trailPts[5].y, 0, 5, '#FFB800', 2);
           ctx.save();
           ctx.translate(100, 26);
-          paintPuckSkin(ctx, eq.skin, 15, '#00E5FF', false, t, 1);
+          paintPuckSkin(ctx, eq.skin, 15, '#00E5FF', false, t, 1, {
+            aimAngle: 0,
+            hpFrac: 1,
+          });
           ctx.restore();
         }
       }
       this.miniAnimId = requestAnimationFrame(tick);
     };
     this.miniAnimId = requestAnimationFrame(tick);
+  }
+
+  public setUsername(name: string): void {
+    this.usernameLabel.textContent = name.trim() ? name.toUpperCase().slice(0, 16) : 'PLAYER 1';
   }
 
   private renderBountyRows(container: HTMLDivElement): void {
@@ -978,8 +1028,12 @@ export class ShopModal {
     this.previewCanvas = document.createElement('canvas');
     this.previewCanvas.width = 180;
     this.previewCanvas.height = 132;
+    this.previewCanvas.title = 'Tap to replay';
     this.previewCanvas.style.cssText =
-      'background:#090A0E;border:2px solid #232838;max-width:100%;height:auto;';
+      'background:#090A0E;border:2px solid #232838;max-width:100%;height:auto;cursor:pointer;';
+    this.previewCanvas.addEventListener('click', () => {
+      this.fxLoopTimer = 2.0;
+    });
 
     this.previewLabel = document.createElement('div');
     this.previewLabel.style.cssText =
@@ -1024,7 +1078,7 @@ export class ShopModal {
     body.appendChild(previewCol);
     body.appendChild(rightCol);
 
-    // Footer: Mythic Trial + Dev Shards shortcut
+    // Footer: Mythic Trial + Dev Shards shortcut (DEV only)
     const footer = document.createElement('div');
     footer.className = 'rd-btn-row';
     footer.style.justifyContent = 'space-between';
@@ -1042,20 +1096,22 @@ export class ShopModal {
       });
     });
 
-    const devBtn = document.createElement('button');
-    devBtn.type = 'button';
-    devBtn.className = 'rd-mini-btn';
-    devBtn.style.borderColor = '#525B70';
-    devBtn.style.color = '#9BA4B8';
-    devBtn.textContent = '+500 ◆ (DEV)';
-    devBtn.addEventListener('click', () => {
-      this.shop.addShards(500);
-      void audioManager.playSfx('shop_buy');
-      this.render();
-    });
-
     footer.appendChild(trialBtn);
-    footer.appendChild(devBtn);
+
+    if (import.meta.env.DEV) {
+      const devBtn = document.createElement('button');
+      devBtn.type = 'button';
+      devBtn.className = 'rd-mini-btn';
+      devBtn.style.borderColor = '#525B70';
+      devBtn.style.color = '#9BA4B8';
+      devBtn.textContent = '+500 ◆ (DEV)';
+      devBtn.addEventListener('click', () => {
+        this.shop.addShards(500);
+        void audioManager.playSfx('shop_buy');
+        this.render();
+      });
+      footer.appendChild(devBtn);
+    }
 
     box.appendChild(head);
     box.appendChild(body);
@@ -1210,8 +1266,11 @@ export class ShopModal {
           ? '<span style="color:#00E5FF;">OWNED</span>'
           : `<span style="color:${this.shop.getShards() >= item.price ? '#FFB800' : '#FF3B30'};">${item.price} ◆</span>`;
 
+      const mythicBadge =
+        item.rarity === 'MYTHIC' ? '<span class="rd-mythic-badge">MYTHIC</span>' : '';
+
       card.innerHTML = `
-        <div style="font-family:var(--font-game);font-size:15px;color:#F3F4F8;">${item.name}</div>
+        <div style="font-family:var(--font-game);font-size:15px;color:#F3F4F8;">${item.name}${mythicBadge}</div>
         <div style="font-family:system-ui,sans-serif;font-size:11px;color:#9BA4B8;">${item.description}</div>
         <div style="font-family:var(--font-menu-solid);font-size:15px;">${statusText}</div>
       `;
@@ -1224,6 +1283,7 @@ export class ShopModal {
 
   private startPreviewLoop(): void {
     let last = performance.now();
+    let prevTrailBounce = false;
     const tick = (now: number): void => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
@@ -1241,23 +1301,49 @@ export class ShopModal {
           const def: CosmeticDef = COSMETIC_MAP[this.selectedItemId];
 
           if (def.category === 'skin') {
+            const cycle = t % 1.3;
+            const recoilT = cycle < 0.14 ? 1 - cycle / 0.14 : 0;
+            const px = 90 + Math.cos(t * 1.6) * 26;
+            const py = 66 + Math.sin(t * 2.2) * 14;
+            const aimAngle = Math.sin(t * 1.2) * 0.6;
             ctx.save();
-            ctx.translate(90 + Math.sin(t * 2) * 24, 66);
-            paintPuckSkin(ctx, def.id as SkinId, 24, '#00E5FF', false, t, 1);
+            ctx.translate(px - Math.cos(aimAngle) * recoilT * 4, py - Math.sin(aimAngle) * recoilT * 4);
+            paintPuckSkin(ctx, def.id as SkinId, 22, '#00E5FF', false, t, 1, {
+              recoilT,
+              isAiming: true,
+              isReloading: cycle > 0.05 && cycle < 0.45,
+              hpFrac: 0.72,
+              aimAngle,
+              speedFrac: 0.6,
+            });
             ctx.restore();
           } else if (def.category === 'trail') {
-            const bx = (t * 130) % 180;
+            ctx.fillStyle = '#F3F4F8';
+            ctx.fillRect(154, 16, 10, 100);
+            const cycle = (t * 0.9) % 1;
+            const bounced = cycle >= 0.5;
+            if (bounced && !prevTrailBounce) {
+              spawnBounceStamp(this.previewFx, def.id as TrailId, 154, 66, 1, '#FFB800');
+            }
+            prevTrailBounce = bounced;
+
+            const bx = bounced ? 154 - (cycle - 0.5) * 2 * 130 : 24 + cycle * 2 * 130;
+            const by = bounced ? 66 + (cycle - 0.5) * 2 * 24 : 66 - cycle * 2 * 16;
+            const dir = bounced ? Math.PI - 0.18 : -0.12;
+            const bounces = bounced ? 1 : 0;
+            const color = bounced ? '#FFB800' : '#00E5FF';
             const pts = [];
             for (let i = 0; i < 8; i++) {
-              pts.push({ x: bx - (7 - i) * 11, y: 66 + Math.sin(t * 5 + i * 0.4) * 9 });
+              const back = (7 - i) * 10;
+              pts.push({
+                x: bx - Math.cos(dir) * back,
+                y: by - Math.sin(dir) * back,
+              });
             }
-            paintBulletTrail(ctx, def.id as TrailId, pts, '#FFB800', 6, true, t);
-            ctx.fillStyle = '#FFB800';
-            ctx.beginPath();
-            ctx.arc(bx, 66 + Math.sin(t * 5 + 2.8) * 9, 6, 0, Math.PI * 2);
-            ctx.fill();
+            paintBulletTrail(ctx, def.id as TrailId, pts, color, 6, bounces, t);
+            paintBulletHead(ctx, def.id as TrailId, bx, by, dir, 6, color, bounces);
           } else if (def.category === 'killFx') {
-            if (this.fxLoopTimer >= 1.35) {
+            if (this.fxLoopTimer >= 1.8) {
               this.fxLoopTimer = 0;
               this.previewFx.deathMorphs = [
                 createDeathMorphEffect(90, 66, 20, '#FF2E63', eq.skin, def.id as KillFxId, 0),
@@ -1267,7 +1353,7 @@ export class ShopModal {
             if (this.previewFx.deathMorphs.length === 0) {
               ctx.save();
               ctx.translate(90, 66);
-              paintPuckSkin(ctx, eq.skin, 18, '#FF2E63', false, t, -1);
+              paintPuckSkin(ctx, eq.skin, 18, '#FF2E63', false, t, -1, { hpFrac: 0.3 });
               ctx.restore();
             } else {
               for (const dm of this.previewFx.deathMorphs) {
@@ -1275,13 +1361,13 @@ export class ShopModal {
               }
             }
           } else if (def.category === 'parryFx') {
-            if (this.fxLoopTimer >= 1.1) {
+            if (this.fxLoopTimer >= 1.6) {
               this.fxLoopTimer = 0;
-              triggerParryFx(this.previewFx, def.id as ParryFxId, 90, 66);
+              triggerParryFx(this.previewFx, def.id as ParryFxId, 90, 66, 0);
             }
             ctx.save();
             ctx.translate(90, 66);
-            paintPuckSkin(ctx, eq.skin, 18, '#00E5FF', false, t, 1);
+            paintPuckSkin(ctx, eq.skin, 18, '#00E5FF', false, t, 1, { hpFrac: 1 });
             ctx.restore();
           }
 
@@ -1299,6 +1385,9 @@ export class ShopModal {
 
   private drawPreviewFx(ctx: CanvasRenderingContext2D): void {
     ctx.save();
+    for (const pb of this.previewFx.parryBursts) {
+      paintParryBurst(ctx, pb);
+    }
     for (const r of this.previewFx.rings) {
       ctx.globalAlpha = Math.max(0, r.life / r.maxLife);
       ctx.strokeStyle = r.color;
@@ -1405,4 +1494,28 @@ export class PauseScreen {
   public isVisible(): boolean {
     return !this.root.classList.contains('rd-hidden');
   }
+}
+
+let activeToastEl: HTMLDivElement | null = null;
+let activeToastTimer: number | null = null;
+
+export function showGlobalToast(msg: string, durationMs = 2600): void {
+  if (activeToastTimer !== null) {
+    window.clearTimeout(activeToastTimer);
+    activeToastTimer = null;
+  }
+  if (activeToastEl) {
+    activeToastEl.remove();
+    activeToastEl = null;
+  }
+  const el = document.createElement('div');
+  el.className = 'rd-toast';
+  el.textContent = msg;
+  document.body.appendChild(el);
+  activeToastEl = el;
+  activeToastTimer = window.setTimeout(() => {
+    el.remove();
+    if (activeToastEl === el) activeToastEl = null;
+    activeToastTimer = null;
+  }, durationMs);
 }

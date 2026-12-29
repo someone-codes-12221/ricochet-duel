@@ -3,6 +3,8 @@ import type { EquippedLoadout } from '../ui/shopState';
 import {
   createDeathMorphEffect,
   type DeathMorphEffect,
+  type ParryBurstEffect,
+  spawnBounceStamp,
   triggerKillFx,
   triggerParryFx,
 } from './cosmetics';
@@ -73,6 +75,7 @@ export class FxManager {
   public muzzleFlashes: MuzzleFlash[] = [];
   public dashAfterimages: DashAfterimage[] = [];
   public deathMorphs: DeathMorphEffect[] = [];
+  public parryBursts: ParryBurstEffect[] = [];
   public bulletTrails = new Map<number, TrailPoint[]>();
 
   // Delayed white damage-drain trail HP per player
@@ -124,6 +127,7 @@ export class FxManager {
     this.muzzleFlashes = [];
     this.dashAfterimages = [];
     this.deathMorphs = [];
+    this.parryBursts = [];
     this.recoilTimer = [0, 0];
     this.reloadReadyPulse = [0, 0];
     this.prevReloadTimer = [0, 0];
@@ -241,6 +245,7 @@ export class FxManager {
         case 'bounce': {
           const color = ev.bounces >= 1 ? '#FFB800' : '#F3F4F8';
           this.spawnParticles(ev.x, ev.y, 8 + ev.bounces * 2, color, 100, 280, 2.5, 4.5, 0.22);
+          spawnBounceStamp(this, loadouts?.[0].trail ?? 'trail_clean', ev.x, ev.y, ev.bounces, color);
           if (ev.becameOvercharged) {
             this.spawnPopup(ev.x, ev.y - 18, 'OVERCHARGE!', '#FFB800', 0.9, 0.65);
             this.spawnRing(ev.x, ev.y, 38, '#FFB800', 0.22, 3);
@@ -416,6 +421,13 @@ export class FxManager {
       this.deathMorphs[i].age += dt;
       if (this.deathMorphs[i].age >= this.deathMorphs[i].duration) {
         this.deathMorphs.splice(i, 1);
+      }
+    }
+
+    for (let i = this.parryBursts.length - 1; i >= 0; i--) {
+      this.parryBursts[i].age += dt;
+      if (this.parryBursts[i].age >= this.parryBursts[i].duration) {
+        this.parryBursts.splice(i, 1);
       }
     }
 

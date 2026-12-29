@@ -2,8 +2,15 @@ import { CARD_MAP, getCardStacks } from '../sim/cards';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../sim/maps';
 import { computeAimPreview } from '../sim/physics';
 import type { Bullet, CardTag, GameState, Player } from '../sim/types';
-import type { EquippedLoadout } from '../ui/shopState';
-import { paintBulletTrail, paintDeathMorph, paintPuckSkin } from './cosmetics';
+import type { EquippedLoadout, TrailId } from '../ui/shopState';
+import {
+  paintBulletHead,
+  paintBulletTrail,
+  paintDeathMorph,
+  paintParryBurst,
+  paintPuckSkin,
+  type SkinRenderContext,
+} from './cosmetics';
 import { FONT_CARD, FONT_GAME, FONT_MENU, FONT_UI_BODY } from './fonts';
 import type { FxManager } from './fx';
 import { renderTouchOverlay, type TouchOverlayState } from './touchOverlay';
@@ -252,13 +259,16 @@ export class GameRenderer {
     this.drawDecoys(ctx, state);
     this.drawDashAfterimages(ctx, fx);
     this.drawBulletTrails(ctx, state, fx, renderOpts.loadouts);
-    this.drawBullets(ctx, state);
-    this.drawPlayers(ctx, state, fx, renderOpts.loadouts);
+    this.drawBullets(ctx, state, renderOpts.loadouts);
+    this.drawPlayers(ctx, state, fx, renderOpts.loadouts, aimingFlags);
     for (const dm of fx.deathMorphs) {
       paintDeathMorph(ctx, dm);
     }
     this.drawMuzzleFlashes(ctx, fx);
     this.drawFx(ctx, fx);
+    for (const pb of fx.parryBursts) {
+      paintParryBurst(ctx, pb);
+    }
     this.drawSuddenDeathBorder(ctx, state, fx);
     if (!hideHud) {
       this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false, isBotMatch);
@@ -619,7 +629,7 @@ export class GameRenderer {
           trail,
           baseColor,
           b.radius,
-          b.bounces >= 2,
+          b.bounces,
           fx.renderTime,
         );
       }
@@ -632,14 +642,17 @@ export class GameRenderer {
     }
   }
 
-  private drawBullets(ctx: CanvasRenderingContext2D, state: GameState): void {
+  private drawBullets(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    loadouts?: [EquippedLoadout, EquippedLoadout],
+  ): void {
     for (const b of state.bullets) {
-      this.drawSingleBullet(ctx, b);
+      this.drawSingleBullet(ctx, b, loadouts?.[b.ownerId].trail ?? 'trail_clean');
     }
   }
 
-  private drawSingleBullet(ctx: CanvasRenderingContext2D, b: Bullet): void {
-    const isOvercharged = b.bounces === 1;
+  private drawSingleBullet(ctx: CanvasRenderingContext2D, b: Bullet, trailId: TrailId): void {
     const isSupercharged = b.bounces >= 2;
     const baseColor =
       b.bounces >= 1
@@ -650,28 +663,8 @@ export class GameRenderer {
           ? PALETTE.p1
           : PALETTE.p2;
 
-    ctx.save();
-
-    if (isOvercharged || isSupercharged) {
-      ctx.fillStyle = baseColor;
-      ctx.globalAlpha = isSupercharged ? 0.35 : 0.25;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.radius * (isSupercharged ? 2.3 : 1.8), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
-
-    ctx.fillStyle = baseColor;
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = PALETTE.white;
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.restore();
+    const angle = Math.atan2(b.vy, b.vx);
+    paintBulletHead(ctx, trailId, b.x, b.y, angle, b.radius, baseColor, b.bounces);
   }
 
   private drawPlayers(
@@ -679,10 +672,11 @@ export class GameRenderer {
     state: GameState,
     fx: FxManager,
     loadouts?: [EquippedLoadout, EquippedLoadout],
+    aimingFlags: [boolean, boolean] = [false, false],
   ): void {
     for (const p of state.players) {
       if (!p.alive) continue;
-      this.drawPlayer(ctx, p, fx.drainHp[p.id], fx, loadouts?.[p.id]);
+      this.drawPlayer(ctx, p, fx.drainHp[p.id], fx, loadouts?.[p.id], aimingFlags[p.id]);
     }
   }
 
@@ -692,6 +686,7 @@ export class GameRenderer {
     drainHp: number,
     fx: FxManager,
     loadout?: EquippedLoadout,
+    isAiming = false,
   ): void {
     const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
     const isParrying = p.parryTimer > 0;
@@ -746,6 +741,15 @@ export class GameRenderer {
     }
     ctx.scale(breath, breath);
 
+    const skinCtx: SkinRenderContext = {
+      recoilT: Math.max(0, recoilT),
+      isAiming,
+      isReloading: p.reloadTimer > 0,
+      hpFrac: Math.max(0, Math.min(1, p.hp / p.maxHp)),
+      aimAngle: p.aimAngle,
+      speedFrac: Math.min(1, speed / 320),
+    };
+
     paintPuckSkin(
       ctx,
       loadout?.skin ?? 'skin_default',
@@ -754,6 +758,7 @@ export class GameRenderer {
       isDashing,
       fx.renderTime,
       p.id === 0 ? 1 : -1,
+      skinCtx,
     );
 
     ctx.restore(); // end body transform

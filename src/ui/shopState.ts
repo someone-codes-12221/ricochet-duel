@@ -1,4 +1,5 @@
 export type CosmeticCategory = 'skin' | 'trail' | 'killFx' | 'parryFx';
+export type CosmeticRarity = 'STANDARD' | 'MYTHIC';
 
 export type SkinId =
   | 'skin_default'
@@ -6,27 +7,31 @@ export type SkinId =
   | 'skin_ceramic'
   | 'skin_pixel'
   | 'skin_reticle'
-  | 'skin_crown';
+  | 'skin_crown'
+  | 'skin_seraph';
 
 export type TrailId =
   | 'trail_clean'
   | 'trail_dashed'
   | 'trail_spark'
   | 'trail_prism'
-  | 'trail_lightning';
+  | 'trail_lightning'
+  | 'trail_ink';
 
 export type KillFxId =
   | 'kill_shard'
   | 'kill_glass'
   | 'kill_ink'
   | 'kill_mono'
-  | 'kill_nova';
+  | 'kill_nova'
+  | 'kill_eclipse';
 
 export type ParryFxId =
   | 'parry_white'
   | 'parry_comic'
   | 'parry_diamond'
-  | 'parry_cross';
+  | 'parry_cross'
+  | 'parry_chrono';
 
 export type CosmeticId = SkinId | TrailId | KillFxId | ParryFxId;
 
@@ -36,6 +41,7 @@ export interface CosmeticDef {
   category: CosmeticCategory;
   price: number;
   description: string;
+  rarity?: CosmeticRarity;
   sfxOverride?: string;
 }
 
@@ -96,33 +102,37 @@ export interface StorageAdapter {
 }
 
 export const COSMETIC_CATALOG: readonly CosmeticDef[] = [
-  // Shell Skins (6)
-  { id: 'skin_default', name: 'DEFAULT RING', category: 'skin', price: 0, description: 'Classic high-contrast arcade puck' },
-  { id: 'skin_hex', name: 'HEX CORE', category: 'skin', price: 100, description: 'Armored hexagonal shell & core' },
-  { id: 'skin_ceramic', name: 'CRACKED CERAMIC', category: 'skin', price: 180, description: 'Ivory porcelain with gold veins' },
-  { id: 'skin_pixel', name: 'RETRO PIXEL', category: 'skin', price: 220, description: 'Crisp 8-bit stepped arcade shell' },
-  { id: 'skin_reticle', name: 'TARGET RETICLE', category: 'skin', price: 300, description: 'Precision sniper rangefinder ring' },
-  { id: 'skin_crown', name: 'GOLD CROWN', category: 'skin', price: 450, description: 'Gilded champion ring with crest' },
+  // Shell Skins (7: 6 + 1 Mythic)
+  { id: 'skin_default', name: 'DEFAULT RING', category: 'skin', price: 0, description: 'Chamfered armor arcs & twin-prong barrel' },
+  { id: 'skin_hex', name: 'HEX CORE', category: 'skin', price: 100, description: 'Articulated hex chassis with recoil brackets' },
+  { id: 'skin_ceramic', name: 'CRACKED CERAMIC', category: 'skin', price: 180, description: 'Porcelain shell with glowing kintsugi cracks' },
+  { id: 'skin_pixel', name: 'RETRO PIXEL', category: 'skin', price: 220, description: 'Stepped 8-bit sprite shell & pixel cursor' },
+  { id: 'skin_reticle', name: 'TARGET RETICLE', category: 'skin', price: 300, description: 'Crosshair dial with tightening rangefinder' },
+  { id: 'skin_crown', name: 'GOLD CROWN', category: 'skin', price: 450, description: 'Brushed gold crest with floating crown spikes' },
+  { id: 'skin_seraph', name: 'VOID SERAPH', category: 'skin', price: 750, rarity: 'MYTHIC', description: 'Obsidian core with bladed crescent wings' },
 
-  // Bullet Trails (5)
-  { id: 'trail_clean', name: 'CLEAN LINE', category: 'trail', price: 0, description: 'Pure tapered arcade streak' },
-  { id: 'trail_dashed', name: 'DASHED INK', category: 'trail', price: 120, description: 'Staccato comic-ink dashes' },
-  { id: 'trail_spark', name: 'SPARK STREAM', category: 'trail', price: 200, description: 'Scattered diamond spark flecks' },
-  { id: 'trail_prism', name: 'PRISM RIBBON', category: 'trail', price: 320, description: 'Dual chromatic cyan-pink ribbon' },
-  { id: 'trail_lightning', name: 'LIGHTNING ARC', category: 'trail', price: 450, description: 'Crackling high-voltage zigzag' },
+  // Bullet Trails (6: 5 + 1 Mythic)
+  { id: 'trail_clean', name: 'CLEAN LINE', category: 'trail', price: 0, description: 'Tapered dart head & variable-width wedge' },
+  { id: 'trail_dashed', name: 'DASHED INK', category: 'trail', price: 120, description: 'Comic halftone dashes & diamond slug' },
+  { id: 'trail_spark', name: 'SPARK STREAM', category: 'trail', price: 200, description: 'Braided twin-ribbon & spinning spark flecks' },
+  { id: 'trail_prism', name: 'PRISM RIBBON', category: 'trail', price: 320, description: 'Chromatic cyan/pink split ribbon & core' },
+  { id: 'trail_lightning', name: 'LIGHTNING ARC', category: 'trail', price: 450, description: 'Crackling procedural bolt with micro-forks' },
+  { id: 'trail_ink', name: 'INK CALLIGRAPHY', category: 'trail', price: 750, rarity: 'MYTHIC', description: 'Sumi-e dry-brush stroke & ink splatter stamps' },
 
-  // Kill FX (5)
-  { id: 'kill_shard', name: 'SHARD BURST', category: 'killFx', price: 0, description: 'Standard geometric KO burst' },
-  { id: 'kill_glass', name: 'GLASS SHATTER', category: 'killFx', price: 150, description: 'Razor crystal shards explosion', sfxOverride: 'pillar_break' },
-  { id: 'kill_ink', name: 'INK STAMP', category: 'killFx', price: 240, description: 'Bold comic starburst & squares' },
-  { id: 'kill_mono', name: 'MONOCHROME FLASH', category: 'killFx', price: 350, description: 'High-contrast B&W strobe rings' },
-  { id: 'kill_nova', name: 'SHOCKWAVE NOVA', category: 'killFx', price: 500, description: 'Double nova ring + radial spikes', sfxOverride: 'hit_heavy' },
+  // Kill FX (6: 5 + 1 Mythic)
+  { id: 'kill_shard', name: 'SHARD BURST', category: 'killFx', price: 0, description: '8-point star morph into chamfered shards' },
+  { id: 'kill_glass', name: 'GLASS SHATTER', category: 'killFx', price: 150, description: 'Spiderweb cracks into tumbling mirror wedges', sfxOverride: 'pillar_break' },
+  { id: 'kill_ink', name: 'INK STAMP', category: 'killFx', price: 240, description: 'Wobble-melt into comic blotch & droplets' },
+  { id: 'kill_mono', name: 'MONOCHROME FLASH', category: 'killFx', price: 350, description: 'Invert mask + CRT slit collapse starburst' },
+  { id: 'kill_nova', name: 'SHOCKWAVE NOVA', category: 'killFx', price: 500, description: 'Singularity implode into 3 hex shockwaves', sfxOverride: 'hit_heavy' },
+  { id: 'kill_eclipse', name: 'ECLIPSE CUT', category: 'killFx', price: 800, rarity: 'MYTHIC', description: 'Razor diagonal slice splitting puck in half', sfxOverride: 'parry' },
 
-  // Parry FX (4)
-  { id: 'parry_white', name: 'WHITE RING', category: 'parryFx', price: 0, description: 'Crisp white shockwave ring' },
-  { id: 'parry_comic', name: 'COMIC CLASH', category: 'parryFx', price: 160, description: 'Jagged 8-point impact burst' },
-  { id: 'parry_diamond', name: 'DIAMOND FLARE', category: 'parryFx', price: 280, description: 'Spinning 4-point prism flare' },
-  { id: 'parry_cross', name: 'CROSS SLASH', category: 'parryFx', price: 420, description: 'Twin diagonal blade slash arcs' },
+  // Parry FX (5: 4 + 1 Mythic)
+  { id: 'parry_white', name: 'WHITE RING', category: 'parryFx', price: 0, description: 'Double shockwave ring & directional cone' },
+  { id: 'parry_comic', name: 'COMIC CLASH', category: 'parryFx', price: 160, description: '12-spike manga starburst & CLANG flash' },
+  { id: 'parry_diamond', name: 'DIAMOND FLARE', category: 'parryFx', price: 280, description: 'Nested 4-point flares & lens-cross spikes' },
+  { id: 'parry_cross', name: 'CROSS SLASH', category: 'parryFx', price: 420, description: 'Dual curved X-cut sword slash arcs' },
+  { id: 'parry_chrono', name: 'CHRONO FRACTURE', category: 'parryFx', price: 700, rarity: 'MYTHIC', description: 'Polygonal crack web & chromatic snap ring' },
 ] as const;
 
 export const COSMETIC_MAP: Record<CosmeticId, CosmeticDef> = Object.fromEntries(
@@ -130,10 +140,10 @@ export const COSMETIC_MAP: Record<CosmeticId, CosmeticDef> = Object.fromEntries(
 ) as Record<CosmeticId, CosmeticDef>;
 
 export const MYTHIC_TRIAL_LOADOUT: EquippedLoadout = {
-  skin: 'skin_crown',
-  trail: 'trail_lightning',
-  killFx: 'kill_nova',
-  parryFx: 'parry_cross',
+  skin: 'skin_seraph',
+  trail: 'trail_ink',
+  killFx: 'kill_eclipse',
+  parryFx: 'parry_chrono',
 };
 
 const BOUNTY_POOL: readonly BountyDef[] = [
@@ -252,9 +262,17 @@ export class ShopStateManager {
   }
 
   public setStorageAdapter(adapter: StorageAdapter): void {
+    const prev = this.data;
     this.storage = adapter;
-    this.data = this.load();
-    for (const cb of this.listeners) cb();
+    const cloud = this.load();
+    this.data = {
+      ...cloud,
+      shards: Math.max(prev.shards, cloud.shards),
+      currentStreak: Math.max(prev.currentStreak, cloud.currentStreak),
+      bestStreak: Math.max(prev.bestStreak, cloud.bestStreak),
+      unlocked: Array.from(new Set([...prev.unlocked, ...cloud.unlocked])),
+    };
+    this.save();
   }
 
   public getShards(): number {

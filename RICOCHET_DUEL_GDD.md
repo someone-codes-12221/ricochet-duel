@@ -197,11 +197,11 @@ All cosmetics are **100% visual/audio only** (zero stat advantages) and rendered
   - Streak Bonus: `+15 ◆` per consecutive win (capped at `+60 ◆`)
   - **Arcade Bounties (3 Rotating Challenges):** Tracks 3 active goals (e.g., *Land 3 Overcharged Shots (+40 ◆)*, *Parry 2 Incoming Bullets (+50 ◆)*, *Win 2 Matches (+60 ◆)*, *Win 4 Rounds (+40 ◆)*, *Shatter 4 Destructible Blocks (+35 ◆)*) and auto-refreshes once all 3 are claimed.
   - Rewarded Video Ad Button in Shop / Post-Match: `+100 ◆` ("Watch Ad for +100 Shards") OR **"Free 1-Match Mythic Trial"**
-- **4 Cosmetic Categories (20 Procedural Items — Exact Prices):**
-  1. **Shell Skins (6):** `DEFAULT RING` (Free), `HEX CORE` (`100 ◆`), `CRACKED CERAMIC` (`180 ◆`), `RETRO PIXEL` (`220 ◆`), `TARGET RETICLE` (`300 ◆`), `GOLD CROWN` (`450 ◆`)
-  2. **Bullet Trails (5):** `CLEAN LINE` (Free), `DASHED INK` (`120 ◆`), `SPARK STREAM` (`200 ◆`), `PRISM RIBBON` (`320 ◆`), `LIGHTNING ARC` (`450 ◆`)
-  3. **Kill FX (5):** `SHARD BURST` (Free), `GLASS SHATTER` (`150 ◆`), `INK STAMP` (`240 ◆`), `MONOCHROME FLASH` (`350 ◆`), `SHOCKWAVE NOVA` (`500 ◆`)
-  4. **Parry FX (4):** `WHITE RING` (Free), `COMIC CLASH` (`160 ◆`), `DIAMOND FLARE` (`280 ◆`), `CROSS SLASH` (`420 ◆`)
+- **4 Cosmetic Categories (24 Procedural Items — Exact Prices):**
+  1. **Shell Skins (7):** `DEFAULT RING` (Free), `HEX CORE` (`100 ◆`), `CRACKED CERAMIC` (`180 ◆`), `RETRO PIXEL` (`220 ◆`), `TARGET RETICLE` (`300 ◆`), `GOLD CROWN` (`450 ◆`), `VOID SERAPH` (`750 ◆`, Mythic)
+  2. **Bullet Trails (6):** `CLEAN LINE` (Free), `DASHED INK` (`120 ◆`), `SPARK STREAM` (`200 ◆`), `PRISM RIBBON` (`320 ◆`), `LIGHTNING ARC` (`450 ◆`), `INK CALLIGRAPHY` (`750 ◆`, Mythic)
+  3. **Kill FX (6):** `SHARD BURST` (Free), `GLASS SHATTER` (`150 ◆`), `INK STAMP` (`240 ◆`), `MONOCHROME FLASH` (`350 ◆`), `SHOCKWAVE NOVA` (`500 ◆`), `ECLIPSE CUT` (`800 ◆`, Mythic)
+  4. **Parry FX (5):** `WHITE RING` (Free), `COMIC CLASH` (`160 ◆`), `DIAMOND FLARE` (`280 ◆`), `CROSS SLASH` (`420 ◆`), `CHRONO FRACTURE` (`700 ◆`, Mythic)
 - **Future IAP Hook:** Define a clean `PurchaseProvider` interface in `src/platform/store.ts` supporting `shards`, `rewarded_ad`, and stubbed `xsolla_iap` SKUs so CrazyGames Full Launch Xsolla IAP plugs in later with zero UI rewrite.
 
 ---
@@ -290,9 +290,9 @@ Build strictly one milestone at a time. After completing each milestone, run `np
 - **Milestone 4 — Cosmetics Shop & Economy:**
   - Build procedural Skin, Trail, Kill FX, and Parry FX painters + live preview canvas inside the Shop modal.
   - Wire Shards rewards, win streaks, and persistence.
-- **Milestone 5 — CrazyGames SDK v3 & Mobile Readiness:**
-  - Integrate `src/platform/crazygames.ts` (init, lifecycle hooks, midgame/rewarded ads with audio mute/pause, cloud save, systemInfo-gated touch joysticks).
-  - Verify readability inside an `800 × 450` viewport and confirm `dist/` uses strictly relative paths.
+- **Milestone 5 — CrazyGames SDK v3 & Mobile Readiness (COMPLETED):**
+  - Integrated `src/platform/crazygames.ts` (init, lifecycle hooks, midgame/rewarded ads with audio mute/pause, cloud save, systemInfo-gated touch joysticks, Phase 2 invite stubs) and upgraded all 24 cosmetics (including 4 Mythic items).
+  - Verified readability inside an `800 × 450` viewport and confirmed `dist/` uses strictly relative paths.
 - **Milestone 6 (Phase 2 — Online Multiplayer):**
   - Implement `PartyKitTransport` using the unchanged `src/sim/` engine on an authoritative PartyKit room, plus CrazyGames `inviteLink` room joins and 3-second Smart Bot backfill if no human opponent joins.
 

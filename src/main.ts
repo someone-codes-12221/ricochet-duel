@@ -1,7 +1,8 @@
 import { type BotTier, SmartBot } from './ai/bot';
 import { audioManager } from './audio/audioManager';
 import { InputController } from './input/controller';
-import { LocalMockPurchaseProvider } from './platform/store';
+import { crazyGames } from './platform/crazygames';
+import { CrazyGamesPurchaseProvider } from './platform/store';
 import { GameRenderer } from './render/canvas';
 import { getBotCosmeticLoadout } from './render/cosmetics';
 import { ensureFontsLoaded } from './render/fonts';
@@ -32,18 +33,28 @@ const DEFAULT_LOADOUT: EquippedLoadout = {
   parryFx: 'parry_white',
 };
 
-function bootstrap(): void {
+async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
   if (!canvas) {
     throw new Error('Missing #game-canvas element');
   }
 
-  void ensureFontsLoaded();
+  crazyGames.loadingStart();
+  await Promise.all([crazyGames.init(), ensureFontsLoaded()]);
+  shopState.setStorageAdapter(crazyGames.createCloudStorageAdapter());
 
   const renderer = new GameRenderer(canvas);
   const fx = new FxManager();
   const attractFx = new FxManager();
-  const store = new LocalMockPurchaseProvider(shopState);
+  let adPlaying = false;
+  const store = new CrazyGamesPurchaseProvider(shopState, {
+    onAdPause: () => {
+      adPlaying = true;
+    },
+    onAdResume: () => {
+      adPlaying = false;
+    },
+  });
 
   let state: GameState = createMatchState(Date.now() | 0);
   let attractState: GameState = createMatchState((Date.now() ^ 0x55aa55aa) | 0);
@@ -134,10 +145,14 @@ function bootstrap(): void {
         }
         case 'match_end':
           void audioManager.playSfx('victory');
+          crazyGames.gameplayStop();
           if (ev.winnerId === 0) {
             shopState.recordBountyProgress('matches_won', 1);
           }
           lastPayout = shopState.recordMatchResult(ev.winnerId === 0);
+          if (ev.winnerId === 0 || shopState.getCurrentStreak() >= 3) {
+            crazyGames.happytime();
+          }
           animatedPayoutShards = 0;
           break;
         default:
@@ -198,9 +213,31 @@ function bootstrap(): void {
     },
   });
 
+  const runBetweenMatchTransition = (onDone: () => void): void => {
+    const requested = crazyGames.requestMidgameAd({
+      adStarted: () => {
+        adPlaying = true;
+        audioManager.pauseAll();
+      },
+      adFinished: () => {
+        audioManager.resumeAll();
+        adPlaying = false;
+        onDone();
+      },
+      adError: () => {
+        audioManager.resumeAll();
+        adPlaying = false;
+        onDone();
+      },
+    });
+    if (!requested) {
+      onDone();
+    }
+  };
+
   const input = new InputController(canvas, renderer, {
     onCanvasClick: (lx, ly) => {
-      if (titleScreen.isVisible() || pauseScreen.isVisible() || shopModal.isVisible()) {
+      if (titleScreen.isVisible() || pauseScreen.isVisible() || shopModal.isVisible() || adPlaying) {
         return true;
       }
       if (pointInRect(lx, ly, renderer.muteButtonRect)) {
@@ -230,7 +267,9 @@ function bootstrap(): void {
       }
       if (state.phase === 'MATCH_OVER') {
         if (pointInRect(lx, ly, renderer.rematchButtonRect)) {
-          startMatch(currentMode, bot.getTier());
+          runBetweenMatchTransition(() => {
+            startMatch(currentMode, bot.getTier());
+          });
           return true;
         }
         if (pointInRect(lx, ly, renderer.shopButtonRect)) {
@@ -240,8 +279,10 @@ function bootstrap(): void {
         }
         if (pointInRect(lx, ly, renderer.menuButtonRect)) {
           void audioManager.playSfx('ui_click');
-          void audioManager.playBgm('menu');
-          titleScreen.show();
+          runBetweenMatchTransition(() => {
+            void audioManager.playBgm('menu');
+            titleScreen.show();
+          });
           return true;
         }
         if (!adBonusClaimedThisMatch && pointInRect(lx, ly, renderer.freeAdButtonRect)) {
@@ -259,14 +300,25 @@ function bootstrap(): void {
         !titleScreen.isVisible() &&
         !pauseScreen.isVisible() &&
         !shopModal.isVisible() &&
+        !adPlaying &&
         state.phase === 'MATCH_OVER'
       ) {
-        startMatch(currentMode, bot.getTier());
+        runBetweenMatchTransition(() => {
+          startMatch(currentMode, bot.getTier());
+        });
       }
     },
   });
 
+  input.refreshDeviceDetection();
+  void crazyGames.getUser().then((user) => {
+    if (user?.username) {
+      titleScreen.setUsername(user.username);
+    }
+  });
+
   window.addEventListener('keydown', (e) => {
+    if (adPlaying) return;
     if (e.code === 'Escape') {
       if (shopModal.isVisible()) {
         shopModal.hide();
@@ -279,8 +331,8 @@ function bootstrap(): void {
         void audioManager.playSfx('ui_click');
       }
     }
-    // Dev shortcut: Shift+D grants +500 Shards for fast cosmetic testing
-    if (e.shiftKey && e.code === 'KeyD') {
+    // Dev shortcut: Shift+D grants +500 Shards for fast cosmetic testing (DEV only)
+    if (import.meta.env.DEV && e.shiftKey && e.code === 'KeyD') {
       shopState.addShards(500);
       void audioManager.playSfx('shop_buy');
     }
@@ -288,6 +340,7 @@ function bootstrap(): void {
 
   audioManager.preloadAll();
   void audioManager.playBgm('menu');
+  crazyGames.loadingStop();
 
   let lastTime = performance.now();
   let accumulator = 0;
@@ -309,6 +362,7 @@ function bootstrap(): void {
     }
 
     if (titleScreen.isVisible()) {
+      crazyGames.gameplayStop();
       // Live muted Bot vs Bot attract mode behind Title Screen
       attractAccumulator += rawDt;
       while (attractAccumulator >= FIXED_DT) {
@@ -339,7 +393,13 @@ function bootstrap(): void {
       return;
     }
 
-    const activePlay = !pauseScreen.isVisible() && !shopModal.isVisible();
+    const activePlay = !pauseScreen.isVisible() && !shopModal.isVisible() && !adPlaying;
+    if (activePlay && (state.phase === 'PLAYING' || state.phase === 'ROUND_KO')) {
+      crazyGames.gameplayStart();
+    } else {
+      crazyGames.gameplayStop();
+    }
+
     const loadouts = getActiveLoadouts();
 
     if (activePlay) {
@@ -400,4 +460,4 @@ function bootstrap(): void {
   requestAnimationFrame(frame);
 }
 
-bootstrap();
+void bootstrap();
