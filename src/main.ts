@@ -1,9 +1,11 @@
 import { audioManager } from './audio/audioManager';
 import { InputController } from './input/controller';
 import { GameRenderer } from './render/canvas';
+import { ensureFontsLoaded } from './render/fonts';
 import { FxManager } from './render/fx';
 import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './sim/engine';
 import type { GameState, SimEvent } from './sim/types';
+import { TitleScreen } from './ui/screens';
 
 function pointInRect(
   x: number,
@@ -62,6 +64,8 @@ function bootstrap(): void {
     throw new Error('Missing #game-canvas element');
   }
 
+  void ensureFontsLoaded();
+
   const renderer = new GameRenderer(canvas);
   const fx = new FxManager();
   let state: GameState = createMatchState(Date.now() | 0);
@@ -73,6 +77,12 @@ function bootstrap(): void {
     void audioManager.playSfx('ui_click');
     void audioManager.playBgm('duel');
   };
+
+  const titleScreen = new TitleScreen({
+    onStartLocal2P: () => {
+      startRematch();
+    },
+  });
 
   const input = new InputController(canvas, renderer, {
     onCanvasClick: (lx, ly) => {
@@ -108,7 +118,7 @@ function bootstrap(): void {
   });
 
   audioManager.preloadAll();
-  void audioManager.playBgm('duel');
+  void audioManager.playBgm('menu');
 
   let lastTime = performance.now();
   let accumulator = 0;
@@ -117,21 +127,23 @@ function bootstrap(): void {
     const rawDt = Math.min(MAX_ACCUMULATOR, Math.max(0, (now - lastTime) / 1000));
     lastTime = now;
 
-    if (fx.hitstopTimer > 0) {
-      fx.hitstopTimer = Math.max(0, fx.hitstopTimer - rawDt);
-    } else {
-      accumulator += rawDt;
-      while (accumulator >= FIXED_DT) {
-        const inputs = input.sampleInputs(state);
-        stepSimulation(state, inputs, FIXED_DT);
+    if (!titleScreen.isVisible()) {
+      if (fx.hitstopTimer > 0) {
+        fx.hitstopTimer = Math.max(0, fx.hitstopTimer - rawDt);
+      } else {
+        accumulator += rawDt;
+        while (accumulator >= FIXED_DT) {
+          const inputs = input.sampleInputs(state);
+          stepSimulation(state, inputs, FIXED_DT);
 
-        if (state.events.length > 0) {
-          const hps: [number, number] = [state.players[0].hp, state.players[1].hp];
-          fx.handleSimEvents(state.events, hps);
-          dispatchAudioForEvents(state.events);
+          if (state.events.length > 0) {
+            const hps: [number, number] = [state.players[0].hp, state.players[1].hp];
+            fx.handleSimEvents(state.events, hps);
+            dispatchAudioForEvents(state.events);
+          }
+
+          accumulator -= FIXED_DT;
         }
-
-        accumulator -= FIXED_DT;
       }
     }
 

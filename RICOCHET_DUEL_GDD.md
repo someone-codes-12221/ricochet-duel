@@ -114,9 +114,11 @@ Logical arena bounds: `1280 × 720` with `80px` HUD header reserve (playable box
   - Player 2 / Bot: `#FF2E63` (Crimson Coral) with `#FFFFFF` core ring.
   - Overcharged Bullet: `#FFB800` (Signal Amber) — instantly signals high lethality.
   - Sudden Death Hazard: `#FF3B30` pulsing border.
-- **Typography & UI Scale:**
-  - Bold geometric sans-serif (`system-ui, "Space Grotesk", sans-serif`, `900` weight for numbers/banners).
-  - Minimum logical font size: `18px` (guarantees >= 11px rendered size inside an `800 × 450` iframe).
+- **Typography & UI Scale (4-Style System — Zero External CDNs):**
+  - **Game Title (`RICOCHET DUEL`):** Extracted directly from the Wrought Gates Gothic Iron Alphabet into `public/assets/title/glyphs/` (`R, I, C, O, H, E, T, D, U, L`) and composed as `./assets/title/ricochet-duel-title.png` (`#F3F4F8` ink with `#090A0E` drop shadow), rendered responsively on the Title Screen (`max-width: min(86vw, 680px)`).
+  - **Menu Buttons (`--font-menu` / `FONT_MENU`):** `@fontsource/londrina-outline` (switching to `@fontsource/londrina-solid` on hover/active).
+  - **In-Game HUD & Canvas (`--font-game` / `FONT_GAME`):** `@fontsource/syne-tactile` (fallback `@fontsource/metal-mania`), minimum `20px` logical size with `3px+` `#090A0E` stroke behind Canvas text.
+  - **Card Selection Overlay (`--font-card` / `FONT_CARD`):** `@fontsource/rubik-glitch` with dual `#00E5FF` / `#FF2E93` chromatic offset on card titles, paired with crisp `20px` sans-serif 1-line descriptions.
   - Crisp floating damage numbers (`-25`, `-40!`, `PARRY!`, `OVERCHARGE!`) pop upward with ease-out fade.
 - **Arcade Juice Checklist:**
   - Hitstop: `40ms` on Overcharged hit, `90ms` + 2-frame monochrome invert flash on Parry or Round KO.

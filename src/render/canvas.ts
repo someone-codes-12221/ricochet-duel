@@ -2,6 +2,7 @@ import { CARD_MAP, getCardStacks } from '../sim/cards';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../sim/maps';
 import { computeAimPreview } from '../sim/physics';
 import type { Bullet, CardTag, GameState, Player } from '../sim/types';
+import { FONT_CARD, FONT_GAME, FONT_MENU, FONT_UI_BODY } from './fonts';
 import type { FxManager } from './fx';
 import { renderTouchOverlay, type TouchOverlayState } from './touchOverlay';
 
@@ -32,7 +33,7 @@ const TAG_COLORS: Record<CardTag, string> = {
   MOBILITY: '#00E5FF',
 };
 
-const FONT_FAMILY = 'system-ui, "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif';
+const FONT_FAMILY = FONT_GAME;
 
 export interface SafeAreaInsets {
   top: number;
@@ -801,7 +802,7 @@ export class GameRenderer {
     ctx.fillStyle = color;
     ctx.fillRect(barX, barY, barW * hpFrac, barH);
 
-    ctx.font = `900 18px ${FONT_FAMILY}`;
+    ctx.font = `400 20px ${FONT_GAME}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.strokeStyle = PALETTE.wallShadow;
@@ -840,10 +841,10 @@ export class GameRenderer {
     for (const pop of fx.popups) {
       const alpha = Math.max(0, Math.min(1, pop.life / (pop.maxLife * 0.45)));
       ctx.globalAlpha = alpha;
-      const fontSize = Math.round(22 * pop.scale);
-      ctx.font = `900 ${fontSize}px ${FONT_FAMILY}`;
+      const fontSize = Math.max(20, Math.round(24 * pop.scale));
+      ctx.font = `400 ${fontSize}px ${FONT_GAME}`;
       ctx.strokeStyle = PALETTE.wallShadow;
-      ctx.lineWidth = 5;
+      ctx.lineWidth = 4;
       ctx.strokeText(pop.text, pop.x, pop.y);
       ctx.fillStyle = pop.color;
       ctx.fillText(pop.text, pop.x, pop.y);
@@ -874,18 +875,26 @@ export class GameRenderer {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `900 18px ${FONT_FAMILY}`;
+    ctx.strokeStyle = PALETTE.wallShadow;
+    ctx.lineWidth = 3;
+
+    ctx.font = `400 20px ${FONT_GAME}`;
+    const roundTitle = `R${state.round} · ${state.mapName}`;
+    ctx.strokeText(roundTitle, 464, 26);
     ctx.fillStyle = PALETTE.white;
-    ctx.fillText(`R${state.round} · ${state.mapName}`, 470, 26);
+    ctx.fillText(roundTitle, 464, 26);
 
     if (state.suddenDeathInset > 0) {
-      ctx.font = `900 18px ${FONT_FAMILY}`;
+      ctx.font = `400 20px ${FONT_GAME}`;
+      ctx.strokeText('SUDDEN DEATH', 464, 54);
       ctx.fillStyle = PALETTE.hazardRed;
-      ctx.fillText('SUDDEN DEATH', 470, 54);
+      ctx.fillText('SUDDEN DEATH', 464, 54);
     } else {
-      ctx.font = `700 18px ${FONT_FAMILY}`;
+      ctx.font = `400 20px ${FONT_GAME}`;
+      const ftText = `FT${state.roundsToWin}`;
+      ctx.strokeText(ftText, 464, 54);
       ctx.fillStyle = PALETTE.amber;
-      ctx.fillText(`FT${state.roundsToWin}`, 470, 54);
+      ctx.fillText(ftText, 464, 54);
     }
 
     // Mute Toggle Button
@@ -896,7 +905,7 @@ export class GameRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(m.x, m.y, m.w, m.h);
 
-    ctx.font = `900 18px ${FONT_FAMILY}`;
+    ctx.font = `400 22px ${FONT_MENU}`;
     ctx.fillStyle = PALETTE.white;
     ctx.fillText(isMuted ? 'MUTE' : 'SFX', m.x + m.w / 2, m.y + m.h / 2);
 
@@ -908,7 +917,7 @@ export class GameRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(t.x, t.y, t.w, t.h);
 
-    ctx.font = `900 18px ${FONT_FAMILY}`;
+    ctx.font = `400 22px ${FONT_MENU}`;
     ctx.fillStyle = touchUiEnabled ? PALETTE.p1 : '#9BA4B8';
     ctx.fillText('TOUCH', t.x + t.w / 2, t.y + t.h / 2);
 
@@ -953,16 +962,17 @@ export class GameRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(barX, barY, barW, barH);
 
-    ctx.font = `900 18px ${FONT_FAMILY}`;
+    ctx.font = `400 20px ${FONT_GAME}`;
     ctx.textBaseline = 'middle';
+    ctx.strokeStyle = PALETTE.wallShadow;
+    ctx.lineWidth = 3;
+    const hpLabel = alignRight
+      ? `${Math.ceil(p.hp)}/${p.maxHp} · ${label}`
+      : `${label} · ${Math.ceil(p.hp)}/${p.maxHp}`;
+    ctx.textAlign = alignRight ? 'right' : 'left';
+    ctx.strokeText(hpLabel, anchorX, 56);
     ctx.fillStyle = PALETTE.white;
-    if (alignRight) {
-      ctx.textAlign = 'right';
-      ctx.fillText(`${Math.ceil(p.hp)}/${p.maxHp} · ${label}`, anchorX, 56);
-    } else {
-      ctx.textAlign = 'left';
-      ctx.fillText(`${label} · ${Math.ceil(p.hp)}/${p.maxHp}`, anchorX, 56);
-    }
+    ctx.fillText(hpLabel, anchorX, 56);
 
     const pipSize = 14;
     const pipGap = 8;
@@ -992,9 +1002,12 @@ export class GameRenderer {
       ctx.lineWidth = 4;
       ctx.strokeRect(340, 295, 600, 120);
 
-      ctx.font = `900 44px ${FONT_FAMILY}`;
+      ctx.font = `400 44px ${FONT_GAME}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.strokeStyle = PALETTE.wallShadow;
+      ctx.lineWidth = 5;
+      ctx.strokeText(label, LOGICAL_WIDTH / 2, 355);
       ctx.fillStyle = winnerColor;
       ctx.fillText(label, LOGICAL_WIDTH / 2, 355);
       ctx.restore();
@@ -1012,19 +1025,20 @@ export class GameRenderer {
       ctx.fillStyle = 'rgba(9, 10, 14, 0.84)';
       ctx.fillRect(0, 80, LOGICAL_WIDTH, LOGICAL_HEIGHT - 80);
 
-      ctx.font = `900 56px ${FONT_FAMILY}`;
+      ctx.font = `400 54px ${FONT_GAME}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      ctx.strokeStyle = PALETTE.wallShadow;
+      ctx.lineWidth = 5;
+      ctx.strokeText(label, LOGICAL_WIDTH / 2, 290);
       ctx.fillStyle = winnerColor;
       ctx.fillText(label, LOGICAL_WIDTH / 2, 290);
 
-      ctx.font = `900 26px ${FONT_FAMILY}`;
+      ctx.font = `400 28px ${FONT_GAME}`;
+      const scoreText = `FINAL SCORE: ${state.players[0].score} - ${state.players[1].score}`;
+      ctx.strokeText(scoreText, LOGICAL_WIDTH / 2, 355);
       ctx.fillStyle = PALETTE.white;
-      ctx.fillText(
-        `FINAL SCORE: ${state.players[0].score} - ${state.players[1].score}`,
-        LOGICAL_WIDTH / 2,
-        355,
-      );
+      ctx.fillText(scoreText, LOGICAL_WIDTH / 2, 355);
 
       const r = this.rematchButtonRect;
       ctx.fillStyle = winnerColor;
@@ -1033,11 +1047,28 @@ export class GameRenderer {
       ctx.lineWidth = 3;
       ctx.strokeRect(r.x, r.y, r.w, r.h);
 
-      ctx.font = `900 26px ${FONT_FAMILY}`;
+      ctx.font = `400 32px ${FONT_MENU}`;
       ctx.fillStyle = PALETTE.bgOuter;
       ctx.fillText('REMATCH [R]', r.x + r.w / 2, r.y + r.h / 2);
       ctx.restore();
     }
+  }
+
+  private drawChromaticGlitchText(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    mainColor: string,
+  ): void {
+    ctx.fillStyle = PALETTE.p1;
+    ctx.fillText(text, x - 2, y);
+    ctx.fillStyle = PALETTE.p2;
+    ctx.fillText(text, x + 2, y);
+    ctx.fillStyle = PALETTE.wallShadow;
+    ctx.fillText(text, x, y + 2);
+    ctx.fillStyle = mainColor;
+    ctx.fillText(text, x, y);
   }
 
   private drawDraftOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
@@ -1049,14 +1080,13 @@ export class GameRenderer {
     ctx.fillStyle = 'rgba(9, 10, 14, 0.86)';
     ctx.fillRect(0, 80, LOGICAL_WIDTH, LOGICAL_HEIGHT - 80);
 
-    // Header
-    ctx.font = `900 34px ${FONT_FAMILY}`;
+    // Header in FONT_CARD with chromatic offset
+    ctx.font = `400 34px ${FONT_CARD}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = pColor;
-    ctx.fillText(`${pName} — SNAP DRAFT`, LOGICAL_WIDTH / 2, 138);
+    this.drawChromaticGlitchText(ctx, `${pName} — SNAP DRAFT`, LOGICAL_WIDTH / 2, 138, pColor);
 
-    ctx.font = `700 20px ${FONT_FAMILY}`;
+    ctx.font = `700 20px ${FONT_UI_BODY}`;
     ctx.fillStyle = PALETTE.white;
     ctx.fillText(
       `TAP OR PRESS [1] [2] [3] · ${Math.ceil(state.draftTimer)}s`,
@@ -1094,7 +1124,7 @@ export class GameRenderer {
       // Tag pill
       ctx.fillStyle = tagColor;
       ctx.fillRect(rect.x + 18, rect.y + 18, 128, 30);
-      ctx.font = `900 18px ${FONT_FAMILY}`;
+      ctx.font = `900 18px ${FONT_UI_BODY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = PALETTE.bgOuter;
@@ -1106,19 +1136,18 @@ export class GameRenderer {
       ctx.fillStyle = PALETTE.white;
       ctx.fillText(`${i + 1}`, rect.x + rect.w - 36, rect.y + 33);
 
-      // Card Name
-      ctx.font = `900 26px ${FONT_FAMILY}`;
+      // Card Name in FONT_CARD with dual cyan/pink chromatic offset
+      ctx.font = `400 24px ${FONT_CARD}`;
       ctx.textAlign = 'left';
-      ctx.fillStyle = PALETTE.white;
-      ctx.fillText(def.name, rect.x + 20, rect.y + 92);
+      this.drawChromaticGlitchText(ctx, def.name, rect.x + 20, rect.y + 92, PALETTE.white);
 
       // Stack indicator
-      ctx.font = `700 18px ${FONT_FAMILY}`;
+      ctx.font = `800 18px ${FONT_UI_BODY}`;
       ctx.fillStyle = PALETTE.amber;
-      ctx.fillText(`STACK ${stacks + 1} / ${def.maxStacks}`, rect.x + 20, rect.y + 126);
+      ctx.fillText(`STACK ${stacks + 1} / ${def.maxStacks}`, rect.x + 20, rect.y + 128);
 
-      // Wrapped description (>= 18px font)
-      ctx.font = `700 20px ${FONT_FAMILY}`;
+      // Crisp 1-line description (>= 20px)
+      ctx.font = `700 20px ${FONT_UI_BODY}`;
       ctx.fillStyle = '#D5DCEB';
       this.drawWrappedText(ctx, def.description, rect.x + 20, rect.y + 172, rect.w - 40, 28);
     }
