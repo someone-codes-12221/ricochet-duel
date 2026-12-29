@@ -2,6 +2,7 @@ import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../sim/maps';
 import { computeAimPreview } from '../sim/physics';
 import type { Bullet, GameState, Player } from '../sim/types';
 import type { FxManager } from './fx';
+import { renderTouchOverlay, type TouchOverlayState } from './touchOverlay';
 
 const PALETTE = {
   bgOuter: '#090A0E',
@@ -20,20 +21,43 @@ const PALETTE = {
 
 const FONT_FAMILY = 'system-ui, "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif';
 
+export interface SafeAreaInsets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
 export interface ViewportTransform {
   scale: number;
   offsetX: number;
   offsetY: number;
   dpr: number;
+  cssW: number;
+  cssH: number;
+  isPortrait: boolean;
+  safeArea: SafeAreaInsets;
 }
 
 export class GameRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  public transform: ViewportTransform = { scale: 1, offsetX: 0, offsetY: 0, dpr: 1 };
+  private resizeObserver: ResizeObserver | null = null;
+
+  public transform: ViewportTransform = {
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    dpr: 1,
+    cssW: 1280,
+    cssH: 720,
+    isPortrait: false,
+    safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+  };
 
   // Hitboxes in logical coordinates for HUD buttons
-  public muteButtonRect = { x: 612, y: 16, w: 56, h: 48 };
+  public muteButtonRect = { x: 572, y: 16, w: 62, h: 48 };
+  public touchToggleRect = { x: 644, y: 16, w: 74, h: 48 };
   public rematchButtonRect = { x: 490, y: 420, w: 300, h: 64 };
 
   constructor(canvas: HTMLCanvasElement) {
@@ -44,7 +68,30 @@ export class GameRenderer {
     }
     this.ctx = context;
     this.resize();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(document.documentElement);
+    }
     window.addEventListener('resize', () => this.resize());
+    window.addEventListener('orientationchange', () => {
+      // Delay slightly so mobile browsers finalize innerWidth/innerHeight after rotation
+      setTimeout(() => this.resize(), 60);
+    });
+  }
+
+  private readSafeAreaInsets(): SafeAreaInsets {
+    const styles = getComputedStyle(document.documentElement);
+    const parsePx = (prop: string): number => {
+      const val = parseFloat(styles.getPropertyValue(prop));
+      return Number.isFinite(val) ? val : 0;
+    };
+    return {
+      top: parsePx('--sat'),
+      right: parsePx('--sar'),
+      bottom: parsePx('--sab'),
+      left: parsePx('--sal'),
+    };
   }
 
   public resize(): void {
@@ -52,22 +99,42 @@ export class GameRenderer {
     const maxDpr = isMobile ? 1 : 2;
     const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
 
-    const cssW = window.innerWidth;
-    const cssH = window.innerHeight;
+    const cssW = Math.max(1, window.innerWidth);
+    const cssH = Math.max(1, window.innerHeight);
+    const safeArea = this.readSafeAreaInsets();
+    const isPortrait = cssH > cssW;
 
     this.canvas.width = Math.max(1, Math.floor(cssW * dpr));
     this.canvas.height = Math.max(1, Math.floor(cssH * dpr));
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
 
-    const scaleX = cssW / LOGICAL_WIDTH;
-    const scaleY = cssH / LOGICAL_HEIGHT;
+    const availW = Math.max(1, cssW - safeArea.left - safeArea.right);
+    const availH = Math.max(1, cssH - safeArea.top - safeArea.bottom);
+
+    const scaleX = availW / LOGICAL_WIDTH;
+    const scaleY = availH / LOGICAL_HEIGHT;
     const scale = Math.min(scaleX, scaleY);
 
-    const offsetX = (cssW - LOGICAL_WIDTH * scale) / 2;
-    const offsetY = (cssH - LOGICAL_HEIGHT * scale) / 2;
+    const renderedW = LOGICAL_WIDTH * scale;
+    const renderedH = LOGICAL_HEIGHT * scale;
 
-    this.transform = { scale, offsetX, offsetY, dpr };
+    const offsetX = safeArea.left + (availW - renderedW) / 2;
+    // In portrait mode, anchor arena toward top-upper third so bottom space stays open for dual-stick controls
+    const offsetY = isPortrait
+      ? safeArea.top + Math.min(28, Math.max(0, (availH - renderedH) * 0.14))
+      : safeArea.top + (availH - renderedH) / 2;
+
+    this.transform = {
+      scale,
+      offsetX,
+      offsetY,
+      dpr,
+      cssW,
+      cssH,
+      isPortrait,
+      safeArea,
+    };
   }
 
   public clientToLogical(clientX: number, clientY: number): { x: number; y: number } {
@@ -77,9 +144,14 @@ export class GameRenderer {
     return { x, y };
   }
 
-  public render(state: GameState, fx: FxManager, isMuted: boolean): void {
+  public render(
+    state: GameState,
+    fx: FxManager,
+    isMuted: boolean,
+    touchState?: TouchOverlayState,
+  ): void {
     const ctx = this.ctx;
-    const { dpr, scale, offsetX, offsetY } = this.transform;
+    const { dpr, scale, offsetX, offsetY, cssW, cssH, isPortrait } = this.transform;
 
     // Clear full backing canvas
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -110,7 +182,7 @@ export class GameRenderer {
     this.drawBullets(ctx, state);
     this.drawPlayers(ctx, state, fx);
     this.drawFx(ctx, fx);
-    this.drawHud(ctx, state, fx, isMuted);
+    this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false);
     this.drawOverlayBanners(ctx, state);
 
     // 2-frame monochrome invert flash on Parry / KO
@@ -122,6 +194,49 @@ export class GameRenderer {
       ctx.restore();
       fx.invertFrames -= 1;
     }
+
+    ctx.restore();
+
+    // Portrait orientation non-blocking banner (in CSS screen space)
+    if (isPortrait) {
+      this.drawPortraitBanner(ctx, cssW, cssH, dpr, offsetY + LOGICAL_HEIGHT * scale);
+    }
+
+    // Dual-stick mobile touch controls (in CSS screen space)
+    if (touchState && touchState.enabled) {
+      renderTouchOverlay(ctx, cssW, cssH, dpr, touchState, state.players[0]);
+    }
+  }
+
+  private drawPortraitBanner(
+    ctx: CanvasRenderingContext2D,
+    cssW: number,
+    cssH: number,
+    dpr: number,
+    arenaBottomCssY: number,
+  ): void {
+    const spaceBelow = cssH - arenaBottomCssY;
+    if (spaceBelow < 48) return;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const bannerW = Math.min(260, cssW - 32);
+    const bannerH = 30;
+    const bx = (cssW - bannerW) / 2;
+    const by = arenaBottomCssY + Math.min(18, Math.max(8, spaceBelow * 0.08));
+
+    ctx.fillStyle = 'rgba(255, 184, 0, 0.14)';
+    ctx.fillRect(bx, by, bannerW, bannerH);
+    ctx.strokeStyle = PALETTE.amber;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(bx, by, bannerW, bannerH);
+
+    ctx.font = `900 12px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillText('ROTATE FOR BEST VIEW', cssW / 2, by + bannerH / 2);
 
     ctx.restore();
   }
@@ -370,7 +485,10 @@ export class GameRenderer {
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(p.x + Math.cos(p.aimAngle) * (p.radius * 0.6), p.y + Math.sin(p.aimAngle) * (p.radius * 0.6));
+    ctx.moveTo(
+      p.x + Math.cos(p.aimAngle) * (p.radius * 0.6),
+      p.y + Math.sin(p.aimAngle) * (p.radius * 0.6),
+    );
     ctx.lineTo(bx, by);
     ctx.stroke();
 
@@ -470,6 +588,7 @@ export class GameRenderer {
     state: GameState,
     fx: FxManager,
     isMuted: boolean,
+    touchUiEnabled: boolean,
   ): void {
     ctx.save();
 
@@ -492,11 +611,11 @@ export class GameRenderer {
     ctx.textBaseline = 'middle';
     ctx.font = `900 18px ${FONT_FAMILY}`;
     ctx.fillStyle = PALETTE.white;
-    ctx.fillText(`R${state.round} · ${state.mapName}`, LOGICAL_WIDTH / 2 - 44, 28);
+    ctx.fillText(`R${state.round} · ${state.mapName}`, 488, 28);
 
     ctx.font = `700 18px ${FONT_FAMILY}`;
     ctx.fillStyle = PALETTE.amber;
-    ctx.fillText(`FIRST TO ${state.roundsToWin}`, LOGICAL_WIDTH / 2 - 44, 54);
+    ctx.fillText(`FT${state.roundsToWin}`, 488, 54);
 
     // Mute Toggle Button in HUD
     const m = this.muteButtonRect;
@@ -509,6 +628,18 @@ export class GameRenderer {
     ctx.font = `900 18px ${FONT_FAMILY}`;
     ctx.fillStyle = PALETTE.white;
     ctx.fillText(isMuted ? 'MUTE' : 'SFX', m.x + m.w / 2, m.y + m.h / 2);
+
+    // TOUCH UI Toggle Button in HUD
+    const t = this.touchToggleRect;
+    ctx.fillStyle = touchUiEnabled ? '#132A34' : '#181C26';
+    ctx.fillRect(t.x, t.y, t.w, t.h);
+    ctx.strokeStyle = touchUiEnabled ? PALETTE.p1 : '#3A4258';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(t.x, t.y, t.w, t.h);
+
+    ctx.font = `900 18px ${FONT_FAMILY}`;
+    ctx.fillStyle = touchUiEnabled ? PALETTE.p1 : '#9BA4B8';
+    ctx.fillText('TOUCH', t.x + t.w / 2, t.y + t.h / 2);
 
     ctx.restore();
   }
@@ -523,7 +654,7 @@ export class GameRenderer {
   ): void {
     const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
     const label = p.id === 0 ? 'P1' : 'P2';
-    const barW = 340;
+    const barW = 310;
     const barH = 22;
     const barX = alignRight ? anchorX - barW : anchorX;
     const barY = 16;

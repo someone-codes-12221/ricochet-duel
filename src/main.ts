@@ -74,6 +74,11 @@ function bootstrap(): void {
         void audioManager.playSfx('ui_click');
         return true;
       }
+      if (pointInRect(lx, ly, renderer.touchToggleRect)) {
+        input.toggleTouchUi();
+        void audioManager.playSfx('ui_click');
+        return true;
+      }
       if (state.phase === 'MATCH_OVER' && pointInRect(lx, ly, renderer.rematchButtonRect)) {
         startRematch();
         return true;
@@ -117,7 +122,7 @@ function bootstrap(): void {
     }
 
     fx.update(rawDt, [state.players[0].hp, state.players[1].hp]);
-    renderer.render(state, fx, audioManager.isMuted());
+    renderer.render(state, fx, audioManager.isMuted(), input.getTouchOverlayState());
 
     requestAnimationFrame(frame);
   };
