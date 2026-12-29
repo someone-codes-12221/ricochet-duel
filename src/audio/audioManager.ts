@@ -65,8 +65,10 @@ class AudioManager {
   private currentBgmSource: AudioBufferSourceNode | null = null;
   private desiredBgmId: BgmId | null = null;
 
-  private muted = false;
-  private pausedBySystem = false;
+  private userMuted = false;
+  private portalMuted = false;
+  private adPaused = false;
+  private tabHidden = false;
   private sfxVolume = 0.85;
   private bgmVolume = 0.45;
   private unlocked = false;
@@ -82,11 +84,11 @@ class AudioManager {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<AudioPrefs>;
-      if (typeof parsed.muted === 'boolean') this.muted = parsed.muted;
-      if (typeof parsed.sfxVolume === 'number') {
+      if (typeof parsed.muted === 'boolean') this.userMuted = parsed.muted;
+      if (typeof parsed.sfxVolume === 'number' && Number.isFinite(parsed.sfxVolume)) {
         this.sfxVolume = Math.max(0, Math.min(1, parsed.sfxVolume));
       }
-      if (typeof parsed.bgmVolume === 'number') {
+      if (typeof parsed.bgmVolume === 'number' && Number.isFinite(parsed.bgmVolume)) {
         this.bgmVolume = Math.max(0, Math.min(1, parsed.bgmVolume));
       }
     } catch {
@@ -97,7 +99,7 @@ class AudioManager {
   private savePrefs(): void {
     try {
       const prefs: AudioPrefs = {
-        muted: this.muted,
+        muted: this.userMuted,
         sfxVolume: this.sfxVolume,
         bgmVolume: this.bgmVolume,
       };
@@ -125,10 +127,14 @@ class AudioManager {
     return this.ctx;
   }
 
+  public isEffectivelyMuted(): boolean {
+    return this.userMuted || this.portalMuted || this.adPaused || this.tabHidden;
+  }
+
   private applyGains(): void {
     if (!this.ctx || !this.masterGain || !this.sfxGain || !this.bgmGain) return;
     const now = this.ctx.currentTime;
-    const master = this.muted || this.pausedBySystem ? 0 : 1;
+    const master = this.isEffectivelyMuted() ? 0 : 1;
     this.masterGain.gain.setValueAtTime(master, now);
     this.sfxGain.gain.setValueAtTime(this.sfxVolume, now);
     this.bgmGain.gain.setValueAtTime(this.bgmVolume, now);
@@ -163,12 +169,21 @@ class AudioManager {
 
   private setupVisibilityHandler(): void {
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
-        this.pauseAll();
-      } else {
-        this.resumeAll();
-      }
+      this.tabHidden = document.hidden;
+      this.syncContextPlayback();
     });
+  }
+
+  private syncContextPlayback(): void {
+    this.applyGains();
+    if (!this.ctx) return;
+    if (this.adPaused || this.tabHidden) {
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.unlocked && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
   }
 
   private async loadBuffer(path: string): Promise<AudioBuffer | null> {
@@ -222,7 +237,7 @@ class AudioManager {
 
   public async playSfx(id: SfxId, opts: PlaySfxOptions = {}): Promise<void> {
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxGain || !this.unlocked || this.muted || this.pausedBySystem) {
+    if (!ctx || !this.sfxGain || !this.unlocked || this.isEffectivelyMuted()) {
       return;
     }
     const path = SFX_PATHS[id];
@@ -265,7 +280,7 @@ class AudioManager {
       return this.playSfx(fallbackId, opts);
     }
     const ctx = this.ensureContext();
-    if (!ctx || !this.sfxGain || !this.unlocked || this.muted || this.pausedBySystem) {
+    if (!ctx || !this.sfxGain || !this.unlocked || this.isEffectivelyMuted()) {
       return;
     }
     const cleanName = sfxOverride.endsWith('.mp3') ? sfxOverride : `${sfxOverride}.mp3`;
@@ -328,18 +343,36 @@ class AudioManager {
   }
 
   public isMuted(): boolean {
-    return this.muted;
+    return this.userMuted || this.portalMuted;
+  }
+
+  public isUserMuted(): boolean {
+    return this.userMuted;
+  }
+
+  public isPortalMuted(): boolean {
+    return this.portalMuted;
   }
 
   public setMuted(muted: boolean): void {
-    this.muted = muted;
+    this.userMuted = muted;
     this.applyGains();
     this.savePrefs();
   }
 
   public toggleMute(): boolean {
-    this.setMuted(!this.muted);
-    return this.muted;
+    this.setMuted(!this.userMuted);
+    return this.isMuted();
+  }
+
+  public setPortalMuted(muted: boolean): void {
+    this.portalMuted = muted;
+    this.applyGains();
+  }
+
+  public setAdPaused(paused: boolean): void {
+    this.adPaused = paused;
+    this.syncContextPlayback();
   }
 
   public getSfxVolume(): number {
@@ -363,19 +396,11 @@ class AudioManager {
   }
 
   public pauseAll(): void {
-    this.pausedBySystem = true;
-    this.applyGains();
-    if (this.ctx && this.ctx.state === 'running') {
-      void this.ctx.suspend().catch(() => {});
-    }
+    this.setAdPaused(true);
   }
 
   public resumeAll(): void {
-    this.pausedBySystem = false;
-    this.applyGains();
-    if (this.ctx && this.ctx.state === 'suspended' && this.unlocked) {
-      void this.ctx.resume().catch(() => {});
-    }
+    this.setAdPaused(false);
   }
 }
 

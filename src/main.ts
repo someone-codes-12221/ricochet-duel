@@ -57,6 +57,12 @@ async function bootstrap(): Promise<void> {
   }
 
   await crazyGames.init();
+  audioManager.setPortalMuted(crazyGames.isPortalMuted());
+  crazyGames.addSettingsChangeListener((settings) => {
+    if (typeof settings.muteAudio === 'boolean') {
+      audioManager.setPortalMuted(settings.muteAudio);
+    }
+  });
   crazyGames.loadingStart();
   await ensureFontsLoaded();
   shopState.setStorageAdapter(crazyGames.createCloudStorageAdapter());
@@ -221,6 +227,7 @@ async function bootstrap(): Promise<void> {
             shopState.recordBountyProgress('matches_won', 1);
           }
           lastPayout = shopState.recordMatchResult(ev.winnerId === localSlot);
+          shopState.flushSave();
           if (ev.winnerId === localSlot || shopState.getCurrentStreak() >= 3) {
             crazyGames.happytime();
           }
@@ -239,6 +246,7 @@ async function bootstrap(): Promise<void> {
       activeTransport.disconnect();
       activeTransport = null;
     }
+    crazyGames.hideInviteButton();
     crazyGames.leftRoom();
     titleScreen.hideSearchingStatus();
     titleScreen.closeFriendModal();
@@ -283,6 +291,7 @@ async function bootstrap(): Promise<void> {
             inviteParams: { roomId: joinedRoomId },
           });
           if (isPrivateHost) {
+            crazyGames.showInviteButton(joinedRoomId);
             titleScreen.openFriendWaiting(joinedRoomId);
           } else {
             titleScreen.showSearchingStatus(`ROOM ${joinedRoomId} — WAITING...`);
@@ -290,6 +299,7 @@ async function bootstrap(): Promise<void> {
         }
       },
       onMatchStart: () => {
+        crazyGames.hideInviteButton();
         crazyGames.setRoomState({ roomId, isJoinable: false });
         titleScreen.hideSearchingStatus();
         titleScreen.closeFriendModal();
@@ -417,15 +427,15 @@ async function bootstrap(): Promise<void> {
     const requested = crazyGames.requestMidgameAd({
       adStarted: () => {
         adPlaying = true;
-        audioManager.pauseAll();
+        audioManager.setAdPaused(true);
       },
       adFinished: () => {
-        audioManager.resumeAll();
+        audioManager.setAdPaused(false);
         adPlaying = false;
         onDone();
       },
       adError: () => {
-        audioManager.resumeAll();
+        audioManager.setAdPaused(false);
         adPlaying = false;
         onDone();
       },
@@ -527,6 +537,16 @@ async function bootstrap(): Promise<void> {
     if (user?.username) {
       localUsername = user.username.trim().slice(0, 16).toUpperCase();
       titleScreen.setUsername(localUsername);
+    }
+  });
+  crazyGames.addAuthListener((user) => {
+    localUsername = user?.username
+      ? user.username.trim().slice(0, 16).toUpperCase()
+      : 'PLAYER 1';
+    titleScreen.setUsername(localUsername);
+    shopState.reloadFromStorage();
+    if (titleScreen.isVisible()) {
+      titleScreen.refreshData();
     }
   });
 

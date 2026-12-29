@@ -20,11 +20,17 @@ interface CrazyGamesSdkV3 {
     gameplayStart(): void;
     gameplayStop(): void;
     happytime(): void;
+    settings?: {
+      muteAudio?: boolean;
+    };
+    addSettingsChangeListener?(cb: (settings: { muteAudio?: boolean }) => void): void;
     isInstantMultiplayer?: boolean;
     getInviteParam?(param: string): string | null;
     inviteLink?(params: Record<string, string>): string;
     updateRoom?(room: Record<string, unknown>): void;
     leftRoom?(): void;
+    showInviteButton?(params: Record<string, string>): void;
+    hideInviteButton?(): void;
     addJoinRoomListener?(cb: (inviteParams: Record<string, string>) => void): void;
   };
   ad: {
@@ -33,6 +39,7 @@ interface CrazyGamesSdkV3 {
   user: {
     isUserAccountAvailable: boolean;
     getUser(): Promise<CrazyGamesUser | null>;
+    addAuthListener?(cb: (user: CrazyGamesUser | null) => void): void;
     systemInfo?: {
       device?: {
         type?: 'desktop' | 'tablet' | 'mobile';
@@ -42,6 +49,7 @@ interface CrazyGamesSdkV3 {
   data: {
     getItem(key: string): string | null;
     setItem(key: string, value: string): void;
+    removeItem?(key: string): void;
   };
 }
 
@@ -85,10 +93,41 @@ class CrazyGamesPlatform {
       return;
     }
     try {
-      await sdk.init();
+      await Promise.race([
+        sdk.init(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+      ]);
       this.available = sdk.environment !== 'disabled';
     } catch {
       this.available = false;
+    }
+  }
+
+  public isPortalMuted(): boolean {
+    try {
+      const urlMuted = new URLSearchParams(window.location.search).get('muteAudio');
+      if (urlMuted === 'true') return true;
+    } catch {
+      // Ignore URL parse errors
+    }
+    const sdk = this.getSdk();
+    if (!sdk || !this.available) return false;
+    try {
+      return Boolean(sdk.game.settings?.muteAudio);
+    } catch {
+      return false;
+    }
+  }
+
+  public addSettingsChangeListener(cb: (settings: { muteAudio?: boolean }) => void): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.addSettingsChangeListener) return;
+    try {
+      sdk.game.addSettingsChangeListener((settings) => {
+        cb(settings ?? {});
+      });
+    } catch {
+      // Ignore
     }
   }
 
@@ -197,6 +236,16 @@ class CrazyGamesPlatform {
       return await sdk.user.getUser();
     } catch {
       return null;
+    }
+  }
+
+  public addAuthListener(cb: (user: CrazyGamesUser | null) => void): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.user.addAuthListener) return;
+    try {
+      sdk.user.addAuthListener((user) => cb(user ?? null));
+    } catch {
+      // Ignore
     }
   }
 
@@ -313,6 +362,26 @@ class CrazyGamesPlatform {
     if (!sdk || !this.available || !sdk.game.leftRoom) return;
     try {
       sdk.game.leftRoom();
+    } catch {
+      // Ignore
+    }
+  }
+
+  public showInviteButton(roomId: string): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.showInviteButton) return;
+    try {
+      sdk.game.showInviteButton({ roomId });
+    } catch {
+      // Ignore
+    }
+  }
+
+  public hideInviteButton(): void {
+    const sdk = this.getSdk();
+    if (!sdk || !this.available || !sdk.game.hideInviteButton) return;
+    try {
+      sdk.game.hideInviteButton();
     } catch {
       // Ignore
     }

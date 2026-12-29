@@ -213,37 +213,97 @@ export class ShopStateManager {
   private storage: StorageAdapter;
   private data: PersistedShopData;
   private listeners = new Set<() => void>();
+  private saveTimer: number | null = null;
+  private dirty = false;
 
   constructor(storage: StorageAdapter = defaultStorage) {
     this.storage = storage;
     this.data = this.load();
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => this.flushSave());
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) this.flushSave();
+      });
+    }
+  }
+
+  private isValidCosmetic(id: unknown, category?: string): id is CosmeticId {
+    if (typeof id !== 'string' || !(id in COSMETIC_MAP)) return false;
+    if (category) return COSMETIC_MAP[id as CosmeticId].category === category;
+    return true;
   }
 
   private load(): PersistedShopData {
     const fallback = createDefaultData();
-    const raw = this.storage.getItem(STORAGE_KEY);
+    let raw: string | null = null;
+    try {
+      raw = this.storage.getItem(STORAGE_KEY);
+    } catch {
+      return fallback;
+    }
     if (!raw) return fallback;
     try {
       const parsed = JSON.parse(raw) as Partial<PersistedShopData>;
+      if (!parsed || typeof parsed !== 'object') return fallback;
+
+      const validUnlocked = Array.isArray(parsed.unlocked)
+        ? parsed.unlocked.filter((id): id is CosmeticId => this.isValidCosmetic(id))
+        : [];
+      const unlocked = Array.from(new Set([...fallback.unlocked, ...validUnlocked]));
+
+      const skin = this.isValidCosmetic(parsed.equipped?.skin, 'skin') && unlocked.includes(parsed.equipped.skin)
+        ? parsed.equipped.skin
+        : fallback.equipped.skin;
+      const trail = this.isValidCosmetic(parsed.equipped?.trail, 'trail') && unlocked.includes(parsed.equipped.trail)
+        ? parsed.equipped.trail
+        : fallback.equipped.trail;
+      const killFx = this.isValidCosmetic(parsed.equipped?.killFx, 'killFx') && unlocked.includes(parsed.equipped.killFx)
+        ? parsed.equipped.killFx
+        : fallback.equipped.killFx;
+      const parryFx = this.isValidCosmetic(parsed.equipped?.parryFx, 'parryFx') && unlocked.includes(parsed.equipped.parryFx)
+        ? parsed.equipped.parryFx
+        : fallback.equipped.parryFx;
+
+      const validBounties =
+        Array.isArray(parsed.bounties) &&
+        parsed.bounties.length === 3 &&
+        parsed.bounties.every(
+          (b) =>
+            b &&
+            typeof b.id === 'string' &&
+            typeof b.label === 'string' &&
+            typeof b.progress === 'number' &&
+            Number.isFinite(b.progress) &&
+            typeof b.target === 'number' &&
+            Number.isFinite(b.target) &&
+            b.target > 0 &&
+            typeof b.reward === 'number' &&
+            Number.isFinite(b.reward),
+        )
+          ? parsed.bounties
+          : fallback.bounties;
+
       return {
-        shards: typeof parsed.shards === 'number' && parsed.shards >= 0 ? Math.floor(parsed.shards) : 0,
-        currentStreak: typeof parsed.currentStreak === 'number' ? Math.max(0, parsed.currentStreak) : 0,
-        bestStreak: typeof parsed.bestStreak === 'number' ? Math.max(0, parsed.bestStreak) : 0,
-        unlocked: Array.isArray(parsed.unlocked)
-          ? Array.from(new Set([...fallback.unlocked, ...parsed.unlocked]))
-          : fallback.unlocked,
-        equipped: {
-          skin: parsed.equipped?.skin ?? fallback.equipped.skin,
-          trail: parsed.equipped?.trail ?? fallback.equipped.trail,
-          killFx: parsed.equipped?.killFx ?? fallback.equipped.killFx,
-          parryFx: parsed.equipped?.parryFx ?? fallback.equipped.parryFx,
-        },
-        bounties:
-          Array.isArray(parsed.bounties) && parsed.bounties.length === 3
-            ? parsed.bounties
-            : fallback.bounties,
+        shards:
+          typeof parsed.shards === 'number' && Number.isFinite(parsed.shards) && parsed.shards >= 0
+            ? Math.floor(parsed.shards)
+            : 0,
+        currentStreak:
+          typeof parsed.currentStreak === 'number' && Number.isFinite(parsed.currentStreak)
+            ? Math.max(0, Math.floor(parsed.currentStreak))
+            : 0,
+        bestStreak:
+          typeof parsed.bestStreak === 'number' && Number.isFinite(parsed.bestStreak)
+            ? Math.max(0, Math.floor(parsed.bestStreak))
+            : 0,
+        unlocked,
+        equipped: { skin, trail, killFx, parryFx },
+        bounties: validBounties,
         bountyRotationIndex:
-          typeof parsed.bountyRotationIndex === 'number' ? parsed.bountyRotationIndex : 0,
+          typeof parsed.bountyRotationIndex === 'number' && Number.isFinite(parsed.bountyRotationIndex)
+            ? Math.max(0, Math.floor(parsed.bountyRotationIndex))
+            : 0,
         mythicTrialActive: Boolean(parsed.mythicTrialActive),
       };
     } catch {
@@ -251,9 +311,34 @@ export class ShopStateManager {
     }
   }
 
-  private save(): void {
-    this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+  public flushSave(): void {
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (!this.dirty) return;
+    this.dirty = false;
+    try {
+      this.storage.setItem(STORAGE_KEY, JSON.stringify(this.data));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private save(immediate = false): void {
+    this.dirty = true;
     for (const cb of this.listeners) cb();
+    if (immediate || typeof window === 'undefined') {
+      this.flushSave();
+      return;
+    }
+    if (this.saveTimer !== null) {
+      window.clearTimeout(this.saveTimer);
+    }
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = null;
+      this.flushSave();
+    }, 300);
   }
 
   public subscribe(cb: () => void): () => void {
@@ -272,7 +357,12 @@ export class ShopStateManager {
       bestStreak: Math.max(prev.bestStreak, cloud.bestStreak),
       unlocked: Array.from(new Set([...prev.unlocked, ...cloud.unlocked])),
     };
-    this.save();
+    this.save(true);
+  }
+
+  public reloadFromStorage(): void {
+    this.data = this.load();
+    for (const cb of this.listeners) cb();
   }
 
   public getShards(): number {

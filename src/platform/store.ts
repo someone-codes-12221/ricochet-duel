@@ -70,16 +70,16 @@ export class CrazyGamesPurchaseProvider implements PurchaseProvider {
     const started = crazyGames.requestRewardedAd({
       adStarted: () => {
         this.hooks.onAdPause();
-        audioManager.pauseAll();
+        audioManager.setAdPaused(true);
       },
       adFinished: () => {
-        audioManager.resumeAll();
+        audioManager.setAdPaused(false);
         this.hooks.onAdResume();
         this.grantPlacement(placement);
         onGranted();
       },
       adError: () => {
-        audioManager.resumeAll();
+        audioManager.setAdPaused(false);
         this.hooks.onAdResume();
         showGlobalToast('AD UNAVAILABLE — TRY AGAIN');
         onCancelled?.();
