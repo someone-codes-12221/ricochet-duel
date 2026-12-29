@@ -28,8 +28,12 @@ export class InputController {
   private leftPointerId: number | null = null;
   private rightPointerId: number | null = null;
   private dashPointerId: number | null = null;
+
   private pendingTouchFire = false;
   private pendingTouchAimAngle: number | null = null;
+  private pendingDesktopP1Fire = false;
+  private pendingDesktopP2Fire = false;
+  private pendingCardPick = -1;
 
   private leftStick = {
     active: false,
@@ -68,7 +72,6 @@ export class InputController {
     this.onCanvasClick = callbacks.onCanvasClick;
     this.onRematchKey = callbacks.onRematchKey;
 
-    // Coarse pointer detection (never rely on ontouchstart alone)
     this.touchUiEnabled = window.matchMedia('(pointer: coarse)').matches;
 
     this.bindKeyboard();
@@ -80,6 +83,13 @@ export class InputController {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
+
+      if (!e.repeat) {
+        if (e.code === 'Digit1' || e.code === 'Numpad1') this.pendingCardPick = 0;
+        if (e.code === 'Digit2' || e.code === 'Numpad2') this.pendingCardPick = 1;
+        if (e.code === 'Digit3' || e.code === 'Numpad3') this.pendingCardPick = 2;
+      }
+
       this.keys.add(e.code);
 
       if (e.code === 'KeyF' || e.code === 'KeyG') {
@@ -91,7 +101,18 @@ export class InputController {
     });
 
     window.addEventListener('keyup', (e) => {
+      const wasHeld = this.keys.has(e.code);
       this.keys.delete(e.code);
+
+      if (wasHeld && !this.touchUiEnabled) {
+        // Fire on release for desktop keyboard fire keys (F for P1, K/Slash for P2)
+        if (e.code === 'KeyF') {
+          this.pendingDesktopP1Fire = true;
+        }
+        if (e.code === 'KeyK' || e.code === 'Slash') {
+          this.pendingDesktopP2Fire = true;
+        }
+      }
     });
 
     window.addEventListener('blur', () => {
@@ -112,7 +133,6 @@ export class InputController {
       this.pointerX = logical.x;
       this.pointerY = logical.y;
 
-      // Always check HUD / overlay buttons first
       if (e.button === 0 && this.onCanvasClick && this.onCanvasClick(logical.x, logical.y)) {
         return;
       }
@@ -125,7 +145,6 @@ export class InputController {
           // Ignore if capture is unsupported
         }
 
-        // 1. Check DASH / PARRY button hit-test
         const db = this.getDashButtonPosition();
         const distToDash = Math.hypot(cx - db.x, cy - db.y);
         if (distToDash <= db.radius + 12 && this.dashPointerId === null) {
@@ -133,7 +152,6 @@ export class InputController {
           return;
         }
 
-        // 2. Left 45% -> Move Stick
         const { cssW } = this.mapper.transform;
         if (cx <= cssW * 0.45 && this.leftPointerId === null) {
           this.leftPointerId = e.pointerId;
@@ -145,7 +163,6 @@ export class InputController {
           return;
         }
 
-        // 3. Right 45% -> Aim-and-Release Stick
         if (cx >= cssW * 0.55 && this.rightPointerId === null) {
           this.rightPointerId = e.pointerId;
           this.rightStick.active = true;
@@ -159,7 +176,7 @@ export class InputController {
         return;
       }
 
-      // Desktop mouse controls
+      // Desktop mouse controls: hold LMB to aim, release to fire
       if (e.button === 0) {
         this.p1MouseAimActive = true;
         this.mouseLeftDown = true;
@@ -219,8 +236,15 @@ export class InputController {
       }
 
       if (!this.touchUiEnabled && e.pointerType === 'mouse') {
-        if (e.button === 0) this.mouseLeftDown = false;
-        if (e.button === 2) this.mouseRightDown = false;
+        if (e.button === 0 && this.mouseLeftDown) {
+          this.mouseLeftDown = false;
+          if (!isCancel) {
+            this.pendingDesktopP1Fire = true;
+          }
+        }
+        if (e.button === 2) {
+          this.mouseRightDown = false;
+        }
       }
     };
 
@@ -266,6 +290,18 @@ export class InputController {
     return this.touchUiEnabled;
   }
 
+  public pickDraftCard(index: number): void {
+    this.pendingCardPick = index;
+  }
+
+  public getAimingFlags(): [boolean, boolean] {
+    const p1Aiming = this.touchUiEnabled
+      ? this.rightStick.active && !this.rightStick.cancelled
+      : this.mouseLeftDown || this.keys.has('KeyF');
+    const p2Aiming = !this.touchUiEnabled && (this.keys.has('KeyK') || this.keys.has('Slash'));
+    return [p1Aiming, p2Aiming];
+  }
+
   public getTouchOverlayState(): TouchOverlayState {
     const db = this.getDashButtonPosition();
     return {
@@ -287,10 +323,16 @@ export class InputController {
     this.p2LastAimAngle = Math.PI;
     this.pendingTouchFire = false;
     this.pendingTouchAimAngle = null;
+    this.pendingDesktopP1Fire = false;
+    this.pendingDesktopP2Fire = false;
+    this.pendingCardPick = -1;
   }
 
   public sampleInputs(state: GameState): [PlayerInput, PlayerInput] {
-    // Player 1: Keyboard + Mouse OR Virtual Dual-Stick Touch
+    const cardPick = this.pendingCardPick;
+    this.pendingCardPick = -1;
+
+    // Player 1
     let p1MoveX = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
     let p1MoveY = (this.keys.has('KeyS') ? 1 : 0) - (this.keys.has('KeyW') ? 1 : 0);
 
@@ -309,8 +351,6 @@ export class InputController {
       }
     }
 
-    // Decoupled aim: touch mode uses right-stick / latched aimAngle ONLY;
-    // desktop mouse mode uses cursor aim ONLY; keyboard-only 2P uses movement direction.
     if (!this.touchUiEnabled) {
       if (this.p1MouseAimActive) {
         const p1 = state.players[0];
@@ -321,27 +361,29 @@ export class InputController {
     }
 
     const touchFire = this.pendingTouchFire;
+    const desktopP1Fire = this.pendingDesktopP1Fire;
     const p1AimAngle =
       touchFire && this.pendingTouchAimAngle !== null
         ? this.pendingTouchAimAngle
         : this.p1LastAimAngle;
     this.pendingTouchFire = false;
     this.pendingTouchAimAngle = null;
+    this.pendingDesktopP1Fire = false;
 
     const p1Input: PlayerInput = {
       moveX: p1MoveX,
       moveY: p1MoveY,
       aimAngle: p1AimAngle,
-      fire: this.keys.has('KeyF') || (!this.touchUiEnabled && this.mouseLeftDown) || touchFire,
+      fire: touchFire || desktopP1Fire,
       dash:
         this.keys.has('KeyG') ||
         this.keys.has('Space') ||
         (!this.touchUiEnabled && this.mouseRightDown) ||
         this.dashPointerId !== null,
-      cardPickIndex: -1,
+      cardPickIndex: state.draftPlayerId === 0 ? cardPick : -1,
     };
 
-    // Player 2: Arrow Keys + K (or /) fire + L (or .) dash
+    // Player 2
     const p2MoveX = (this.keys.has('ArrowRight') ? 1 : 0) - (this.keys.has('ArrowLeft') ? 1 : 0);
     const p2MoveY = (this.keys.has('ArrowDown') ? 1 : 0) - (this.keys.has('ArrowUp') ? 1 : 0);
 
@@ -349,13 +391,16 @@ export class InputController {
       this.p2LastAimAngle = Math.atan2(p2MoveY, p2MoveX);
     }
 
+    const desktopP2Fire = this.pendingDesktopP2Fire;
+    this.pendingDesktopP2Fire = false;
+
     const p2Input: PlayerInput = {
       moveX: p2MoveX,
       moveY: p2MoveY,
       aimAngle: this.p2LastAimAngle,
-      fire: this.keys.has('KeyK') || this.keys.has('Slash'),
+      fire: desktopP2Fire,
       dash: this.keys.has('KeyL') || this.keys.has('Period'),
-      cardPickIndex: -1,
+      cardPickIndex: state.draftPlayerId === 1 ? cardPick : -1,
     };
 
     return [p1Input, p2Input];

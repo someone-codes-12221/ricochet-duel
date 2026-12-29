@@ -19,7 +19,11 @@ interface Segment {
   wallId: string | null;
 }
 
-function buildArenaSegments(bounds: ArenaBounds, walls: Wall[]): {
+function buildArenaSegments(
+  bounds: ArenaBounds,
+  walls: Wall[],
+  skipWallId?: string | null,
+): {
   segments: Segment[];
   corners: { x: number; y: number; wallId: string | null }[];
 } {
@@ -37,18 +41,48 @@ function buildArenaSegments(bounds: ArenaBounds, walls: Wall[]): {
   const corners: { x: number; y: number; wallId: string | null }[] = [];
 
   for (const w of walls) {
+    if (skipWallId && w.id === skipWallId) continue;
+
+    if (w.polygon && w.polygon.length >= 3) {
+      const pts = w.polygon;
+      let cx = 0;
+      let cy = 0;
+      for (const p of pts) {
+        cx += p.x;
+        cy += p.y;
+      }
+      cx /= pts.length;
+      cy /= pts.length;
+
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const ex = b.x - a.x;
+        const ey = b.y - a.y;
+        const len = Math.hypot(ex, ey) || 1;
+        let nx = -ey / len;
+        let ny = ex / len;
+        // Ensure normal points outward away from polygon centroid
+        const midX = (a.x + b.x) * 0.5;
+        const midY = (a.y + b.y) * 0.5;
+        if ((midX - cx) * nx + (midY - cy) * ny < 0) {
+          nx = -nx;
+          ny = -ny;
+        }
+        segments.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, nx, ny, wallId: w.id });
+        corners.push({ x: a.x, y: a.y, wallId: w.id });
+      }
+      continue;
+    }
+
     const x1 = w.x;
     const y1 = w.y;
     const x2 = w.x + w.w;
     const y2 = w.y + w.h;
 
-    // Top edge (normal 0, -1)
     segments.push({ x1, y1, x2, y2: y1, nx: 0, ny: -1, wallId: w.id });
-    // Bottom edge (normal 0, 1)
     segments.push({ x1, y1: y2, x2, y2, nx: 0, ny: 1, wallId: w.id });
-    // Left edge (normal -1, 0)
     segments.push({ x1, y1, x2: x1, y2, nx: -1, ny: 0, wallId: w.id });
-    // Right edge (normal 1, 0)
     segments.push({ x1: x2, y1, x2, y2, nx: 1, ny: 0, wallId: w.id });
 
     corners.push(
@@ -62,10 +96,6 @@ function buildArenaSegments(bounds: ArenaBounds, walls: Wall[]): {
   return { segments, corners };
 }
 
-/**
- * Swept circle (center P, radius r, displacement D) against a line segment AB with outward normal N.
- * Returns t in [0, 1] or null.
- */
 function intersectCircleSegment(
   px: number,
   py: number,
@@ -75,20 +105,15 @@ function intersectCircleSegment(
   seg: Segment,
 ): RayHit | null {
   const vn = dx * seg.nx + dy * seg.ny;
-  // Only collide when moving toward the face
   if (vn >= -1e-6) return null;
 
-  // Signed distance from segment plane along normal
   const dist0 = (px - seg.x1) * seg.nx + (py - seg.y1) * seg.ny;
-  // If already behind plane (e.g. inside wall), ignore this face
   if (dist0 < r - 1e-3) {
-    // Allow slight overlap recovery if dist0 >= 0
     if (dist0 < 0) return null;
   }
 
   let t = (r - dist0) / vn;
   if (t < 0) {
-    // Already overlapping slightly on the front side
     if (dist0 <= r && dist0 >= 0) {
       t = 0;
     } else {
@@ -100,7 +125,6 @@ function intersectCircleSegment(
   const hx = px + dx * t;
   const hy = py + dy * t;
 
-  // Project contact point onto segment AB
   const abx = seg.x2 - seg.x1;
   const aby = seg.y2 - seg.y1;
   const abLenSq = abx * abx + aby * aby;
@@ -119,9 +143,6 @@ function intersectCircleSegment(
   };
 }
 
-/**
- * Swept circle (center P, radius r, displacement D) against a stationary point (corner).
- */
 function intersectCirclePoint(
   px: number,
   py: number,
@@ -157,15 +178,11 @@ function intersectCirclePoint(
   nx /= len;
   ny /= len;
 
-  // Ensure moving toward corner
   if (dx * nx + dy * ny >= 0) return null;
 
   return { t, x: hx, y: hy, nx, ny, wallId };
 }
 
-/**
- * Raycast a moving circle against all arena bounds and walls.
- */
 export function castCircleWalls(
   px: number,
   py: number,
@@ -174,8 +191,9 @@ export function castCircleWalls(
   radius: number,
   bounds: ArenaBounds,
   walls: Wall[],
+  skipWallId?: string | null,
 ): RayHit | null {
-  const { segments, corners } = buildArenaSegments(bounds, walls);
+  const { segments, corners } = buildArenaSegments(bounds, walls, skipWallId);
   let best: RayHit | null = null;
 
   for (const seg of segments) {
@@ -195,9 +213,6 @@ export function castCircleWalls(
   return best;
 }
 
-/**
- * Exact vector reflection across unit normal (nx, ny).
- */
 export function reflectVelocity(vx: number, vy: number, nx: number, ny: number): Vec2 {
   const dot = vx * nx + vy * ny;
   return {
@@ -206,10 +221,6 @@ export function reflectVelocity(vx: number, vy: number, nx: number, ny: number):
   };
 }
 
-/**
- * Swept circle-circle collision (moving circle A vs moving/stationary circle B).
- * Returns earliest t in [0, 1] or null.
- */
 export function sweptCircleCircle(
   ax: number,
   ay: number,
@@ -227,7 +238,6 @@ export function sweptCircleCircle(
   const fy = ay - by;
   const c = fx * fx + fy * fy - rSum * rSum;
 
-  // Already overlapping
   if (c <= 0) return 0;
 
   const rvx = avx - bvx;
@@ -236,7 +246,7 @@ export function sweptCircleCircle(
   if (a <= 1e-9) return null;
 
   const b = 2 * (fx * rvx + fy * rvy);
-  if (b >= 0) return null; // Moving apart
+  if (b >= 0) return null;
 
   const disc = b * b - 4 * a * c;
   if (disc < 0) return null;
@@ -246,9 +256,28 @@ export function sweptCircleCircle(
   return null;
 }
 
-/**
- * Resolve circle-vs-bounds and circle-vs-AABB walls push-out for players.
- */
+function closestPointOnSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): Vec2 {
+  const abx = x2 - x1;
+  const aby = y2 - y1;
+  const lenSq = abx * abx + aby * aby;
+  if (lenSq <= 1e-9) return { x: x1, y: y1 };
+  const t = Math.max(0, Math.min(1, ((px - x1) * abx + (py - y1) * aby) / lenSq));
+  return { x: x1 + t * abx, y: y1 + t * aby };
+}
+
+function isPointInsidePolygon(px: number, py: number, pts: Vec2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i].x;
+    const yi = pts[i].y;
+    const xj = pts[j].x;
+    const yj = pts[j].y;
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 export function resolvePlayerWallCollisions(
   x: number,
   y: number,
@@ -265,8 +294,42 @@ export function resolvePlayerWallCollisions(
   if (py - radius < bounds.minY) py = bounds.minY + radius;
   if (py + radius > bounds.maxY) py = bounds.maxY - radius;
 
-  // Push out of rectangular walls
   for (const w of walls) {
+    if (w.polygon && w.polygon.length >= 3) {
+      const pts = w.polygon;
+      let bestDistSq = Infinity;
+      let bestClosest: Vec2 = { x: px, y: py };
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        const c = closestPointOnSegment(px, py, a.x, a.y, b.x, b.y);
+        const dx = px - c.x;
+        const dy = py - c.y;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestClosest = c;
+        }
+      }
+      const inside = isPointInsidePolygon(px, py, pts);
+      if (inside || bestDistSq < radius * radius) {
+        const dist = Math.sqrt(bestDistSq);
+        if (dist > 1e-6) {
+          const dirX = (px - bestClosest.x) / dist;
+          const dirY = (py - bestClosest.y) / dist;
+          if (inside) {
+            px = bestClosest.x - dirX * radius;
+            py = bestClosest.y - dirY * radius;
+          } else {
+            const overlap = radius - dist;
+            px += dirX * overlap;
+            py += dirY * overlap;
+          }
+        }
+      }
+      continue;
+    }
+
     const closestX = Math.max(w.x, Math.min(px, w.x + w.w));
     const closestY = Math.max(w.y, Math.min(py, w.y + w.h));
     const dx = px - closestX;
@@ -280,7 +343,6 @@ export function resolvePlayerWallCollisions(
         px += (dx / dist) * overlap;
         py += (dy / dist) * overlap;
       } else {
-        // Center is inside the wall; push out along shortest axis
         const leftPen = px - w.x;
         const rightPen = w.x + w.w - px;
         const topPen = py - w.y;
@@ -294,12 +356,15 @@ export function resolvePlayerWallCollisions(
     }
   }
 
+  // Re-clamp to arena bounds in case wall push-out touched boundary
+  if (px - radius < bounds.minX) px = bounds.minX + radius;
+  if (px + radius > bounds.maxX) px = bounds.maxX - radius;
+  if (py - radius < bounds.minY) py = bounds.minY + radius;
+  if (py + radius > bounds.maxY) py = bounds.maxY - radius;
+
   return { x: px, y: py };
 }
 
-/**
- * Computes the 1st-bounce dotted aim preview ray (up to 220px post-bounce).
- */
 export function computeAimPreview(
   playerX: number,
   playerY: number,

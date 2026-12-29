@@ -1,6 +1,7 @@
+import { CARD_MAP, getCardStacks } from '../sim/cards';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../sim/maps';
 import { computeAimPreview } from '../sim/physics';
-import type { Bullet, GameState, Player } from '../sim/types';
+import type { Bullet, CardTag, GameState, Player } from '../sim/types';
 import type { FxManager } from './fx';
 import { renderTouchOverlay, type TouchOverlayState } from './touchOverlay';
 
@@ -8,16 +9,28 @@ const PALETTE = {
   bgOuter: '#090A0E',
   floor: '#111319',
   grid: '#1B1F2A',
+  iceFloor: '#0F1722',
+  iceGrid: '#1D2F45',
   wallFill: '#F3F4F8',
   wallShadow: '#090A0E',
+  destructibleFill: '#525B70',
   p1: '#00E5FF',
   p2: '#FF2E63',
   white: '#FFFFFF',
   amber: '#FFB800',
   superAmber: '#FFE600',
+  hazardRed: '#FF3B30',
+  green: '#2EE59D',
   hudBg: '#0D0F15',
   hudBorder: '#232838',
 } as const;
+
+const TAG_COLORS: Record<CardTag, string> = {
+  OFFENSE: '#FF2E63',
+  PHYSICS: '#FFB800',
+  DEFENSE: '#2EE59D',
+  MOBILITY: '#00E5FF',
+};
 
 const FONT_FAMILY = 'system-ui, "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif';
 
@@ -42,6 +55,13 @@ export interface ViewportTransform {
   safeArea: SafeAreaInsets;
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export class GameRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -61,10 +81,15 @@ export class GameRenderer {
     safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
   };
 
-  // Hitboxes in logical coordinates for HUD buttons
-  public muteButtonRect = { x: 572, y: 16, w: 62, h: 48 };
-  public touchToggleRect = { x: 644, y: 16, w: 74, h: 48 };
-  public rematchButtonRect = { x: 490, y: 420, w: 300, h: 64 };
+  // Hitboxes in logical coordinates for HUD & overlays
+  public muteButtonRect: Rect = { x: 572, y: 16, w: 62, h: 48 };
+  public touchToggleRect: Rect = { x: 644, y: 16, w: 74, h: 48 };
+  public rematchButtonRect: Rect = { x: 490, y: 420, w: 300, h: 64 };
+  public draftCardRects: Rect[] = [
+    { x: 145, y: 245, w: 305, h: 310 },
+    { x: 487, y: 245, w: 305, h: 310 },
+    { x: 829, y: 245, w: 305, h: 310 },
+  ];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -81,7 +106,6 @@ export class GameRenderer {
     }
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('orientationchange', () => {
-      // Delay slightly so mobile browsers finalize innerWidth/innerHeight after rotation
       setTimeout(() => this.resize(), 60);
     });
   }
@@ -120,7 +144,6 @@ export class GameRenderer {
     const renderedBufH = LOGICAL_HEIGHT * backingScale;
 
     const backingOffsetX = safeArea.left * dpr + (availBufW - renderedBufW) / 2;
-    // In portrait mode, anchor arena toward top-upper third so bottom space stays open for dual-stick controls
     const backingOffsetY = isPortrait
       ? safeArea.top * dpr + Math.min(28 * dpr, Math.max(0, (availBufH - renderedBufH) * 0.14))
       : safeArea.top * dpr + (availBufH - renderedBufH) / 2;
@@ -154,6 +177,7 @@ export class GameRenderer {
     fx: FxManager,
     isMuted: boolean,
     touchState?: TouchOverlayState,
+    aimingFlags: [boolean, boolean] = [false, false],
   ): void {
     const ctx = this.ctx;
     const {
@@ -170,12 +194,10 @@ export class GameRenderer {
 
     ctx.imageSmoothingEnabled = true;
 
-    // Clear full backing canvas
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = PALETTE.bgOuter;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
-    // Apply uniform logical 1280x720 -> backing buffer transform + screen shake
     const shake = fx.getShakeOffset();
     ctx.setTransform(
       backingScale,
@@ -186,23 +208,29 @@ export class GameRenderer {
       backingOffsetY + shake.y * backingScale,
     );
 
-    // Clip to logical 1280x720
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     ctx.clip();
 
-    this.drawArenaFloor(ctx, state);
-    this.drawAimPreviews(ctx, state);
+    this.drawArenaFloor(ctx, state, fx);
+    this.drawBoostGates(ctx, state, fx);
+    this.drawChaosArenaEffects(ctx, state, fx);
+    this.drawAimPreviews(ctx, state, aimingFlags);
     this.drawWalls(ctx, state);
+    this.drawBumpers(ctx, state);
+    this.drawDecoys(ctx, state);
+    this.drawDashAfterimages(ctx, fx);
     this.drawBulletTrails(ctx, state, fx);
     this.drawBullets(ctx, state);
     this.drawPlayers(ctx, state, fx);
+    this.drawMuzzleFlashes(ctx, fx);
     this.drawFx(ctx, fx);
+    this.drawShrinkingRingHazard(ctx, state);
     this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false);
+    this.drawChaosTelegraph(ctx, state);
     this.drawOverlayBanners(ctx, state);
 
-    // 2-frame monochrome invert flash on Parry / KO
     if (fx.invertFrames > 0) {
       ctx.save();
       ctx.globalCompositeOperation = 'difference';
@@ -214,12 +242,10 @@ export class GameRenderer {
 
     ctx.restore();
 
-    // Portrait orientation non-blocking banner (in CSS screen space)
     if (isPortrait) {
       this.drawPortraitBanner(ctx, cssW, cssH, dpr, offsetY + LOGICAL_HEIGHT * scale);
     }
 
-    // Dual-stick mobile touch controls (in CSS screen space)
     if (touchState && touchState.enabled) {
       renderTouchOverlay(ctx, cssW, cssH, dpr, touchState, state.players[0]);
     }
@@ -258,13 +284,14 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawArenaFloor(ctx: CanvasRenderingContext2D, state: GameState): void {
-    const { bounds } = state;
-    ctx.fillStyle = PALETTE.floor;
+  private drawArenaFloor(ctx: CanvasRenderingContext2D, state: GameState, fx: FxManager): void {
+    const { bounds, chaos } = state;
+    const isIce = chaos.activeEvent === 'black_ice';
+
+    ctx.fillStyle = isIce ? PALETTE.iceFloor : PALETTE.floor;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-    // 40px crisp geometric grid inside playable bounds
-    ctx.strokeStyle = PALETTE.grid;
+    ctx.strokeStyle = isIce ? PALETTE.iceGrid : PALETTE.grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = bounds.minX; x <= bounds.maxX; x += 40) {
@@ -277,7 +304,14 @@ export class GameRenderer {
     }
     ctx.stroke();
 
-    // Arena outer border frame
+    if (isIce) {
+      ctx.save();
+      ctx.globalAlpha = 0.08 + 0.03 * Math.sin(fx.renderTime * 4);
+      ctx.fillStyle = PALETTE.p1;
+      ctx.fillRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
+      ctx.restore();
+    }
+
     ctx.strokeStyle = PALETTE.wallFill;
     ctx.lineWidth = 4;
     ctx.strokeRect(
@@ -288,28 +322,214 @@ export class GameRenderer {
     );
   }
 
+  private drawBoostGates(ctx: CanvasRenderingContext2D, state: GameState, fx: FxManager): void {
+    for (const gate of state.boostGates) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(255, 184, 0, 0.18)';
+      ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
+      ctx.strokeStyle = PALETTE.amber;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
+
+      // Animated chevrons inside gate
+      ctx.fillStyle = PALETTE.superAmber;
+      ctx.font = `900 18px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const pulse = 0.65 + 0.35 * Math.sin(fx.renderTime * 8);
+      ctx.globalAlpha = pulse;
+      for (let y = gate.y + 24; y < gate.y + gate.h - 12; y += 34) {
+        ctx.fillText('⚡', gate.x + gate.w / 2, y);
+      }
+      ctx.restore();
+    }
+  }
+
+  private drawChaosArenaEffects(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    fx: FxManager,
+  ): void {
+    if (state.chaos.activeEvent === 'black_hole') {
+      const cx = (state.bounds.minX + state.bounds.maxX) / 2;
+      const cy = (state.bounds.minY + state.bounds.maxY) / 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(fx.renderTime * 2.4);
+
+      for (let r = 82; r >= 26; r -= 18) {
+        ctx.strokeStyle = r === 26 ? '#FFFFFF' : '#9B5DE5';
+        ctx.lineWidth = 3;
+        ctx.globalAlpha = 0.35 + (82 - r) * 0.008;
+        ctx.setLineDash([14, 10]);
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#090A0E';
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawShrinkingRingHazard(ctx: CanvasRenderingContext2D, state: GameState): void {
+    const { chaos, bounds } = state;
+    if (chaos.activeEvent !== 'shrinking_ring' || chaos.ringInset <= 0) return;
+
+    const inset = chaos.ringInset;
+    const sx = bounds.minX + inset;
+    const sy = bounds.minY + inset;
+    const sw = Math.max(20, bounds.maxX - bounds.minX - inset * 2);
+    const sh = Math.max(20, bounds.maxY - bounds.minY - inset * 2);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 59, 48, 0.22)';
+    // Top, Bottom, Left, Right hazard strips
+    ctx.fillRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, inset);
+    ctx.fillRect(bounds.minX, sy + sh, bounds.maxX - bounds.minX, inset);
+    ctx.fillRect(bounds.minX, sy, inset, sh);
+    ctx.fillRect(sx + sw, sy, inset, sh);
+
+    ctx.strokeStyle = PALETTE.hazardRed;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(sx, sy, sw, sh);
+    ctx.restore();
+  }
+
   private drawWalls(ctx: CanvasRenderingContext2D, state: GameState): void {
     for (const w of state.walls) {
+      if (w.polygon && w.polygon.length >= 3) {
+        // Hard 4px offset shadow
+        ctx.fillStyle = PALETTE.wallShadow;
+        ctx.beginPath();
+        ctx.moveTo(w.polygon[0].x + 4, w.polygon[0].y + 4);
+        for (let i = 1; i < w.polygon.length; i++) {
+          ctx.lineTo(w.polygon[i].x + 4, w.polygon[i].y + 4);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        // Polygon fill
+        ctx.fillStyle = PALETTE.wallFill;
+        ctx.beginPath();
+        ctx.moveTo(w.polygon[0].x, w.polygon[0].y);
+        for (let i = 1; i < w.polygon.length; i++) {
+          ctx.lineTo(w.polygon[i].x, w.polygon[i].y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = PALETTE.wallShadow;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        continue;
+      }
+
       // 4px hard offset shadow
       ctx.fillStyle = PALETTE.wallShadow;
       ctx.fillRect(w.x + 4, w.y + 4, w.w, w.h);
 
-      // Solid wall fill
-      ctx.fillStyle = PALETTE.wallFill;
+      const isDestructible = Boolean(w.destructible);
+      ctx.fillStyle = isDestructible ? PALETTE.destructibleFill : PALETTE.wallFill;
       ctx.fillRect(w.x, w.y, w.w, w.h);
 
-      // Crisp dark border
       ctx.strokeStyle = PALETTE.wallShadow;
       ctx.lineWidth = 2;
       ctx.strokeRect(w.x, w.y, w.w, w.h);
+
+      // Visible crack lines as destructible pillar HP drops
+      if (isDestructible && w.hp !== undefined && w.maxHp) {
+        const dmgFrac = 1 - w.hp / w.maxHp;
+        ctx.strokeStyle = PALETTE.wallShadow;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(w.x + 12, w.y + 10);
+        ctx.lineTo(w.x + w.w * 0.52, w.y + w.h * 0.48);
+        ctx.lineTo(w.x + w.w - 10, w.y + w.h * 0.36);
+        if (dmgFrac > 0.25) {
+          ctx.moveTo(w.x + w.w * 0.52, w.y + w.h * 0.48);
+          ctx.lineTo(w.x + w.w * 0.32, w.y + w.h - 10);
+          ctx.moveTo(w.x + w.w * 0.52, w.y + w.h * 0.48);
+          ctx.lineTo(w.x + w.w - 14, w.y + w.h - 12);
+        }
+        ctx.stroke();
+
+        // Crisp HP tag on damaged pillar
+        if (w.hp < w.maxHp) {
+          ctx.font = `900 18px ${FONT_FAMILY}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = PALETTE.white;
+          ctx.fillText(`${w.hp}`, w.x + w.w / 2, w.y + w.h / 2);
+        }
+      }
     }
   }
 
-  private drawAimPreviews(ctx: CanvasRenderingContext2D, state: GameState): void {
+  private drawBumpers(ctx: CanvasRenderingContext2D, state: GameState): void {
+    for (const b of state.bumpers) {
+      const flashed = (b.hitFlashTimer ?? 0) > 0;
+      ctx.save();
+      ctx.fillStyle = PALETTE.wallShadow;
+      ctx.beginPath();
+      ctx.arc(b.x + 3, b.y + 3, b.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = flashed ? PALETTE.white : PALETTE.amber;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = PALETTE.white;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius * 0.62, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawDecoys(ctx: CanvasRenderingContext2D, state: GameState): void {
+    for (const d of state.decoys) {
+      const color = d.ownerId === 0 ? PALETTE.p1 : PALETTE.p2;
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fill();
+
+      // Tiny HP bar
+      const bw = 34;
+      ctx.fillStyle = PALETTE.wallShadow;
+      ctx.fillRect(d.x - bw / 2, d.y - d.radius - 10, bw, 5);
+      ctx.fillStyle = color;
+      ctx.fillRect(d.x - bw / 2, d.y - d.radius - 10, bw * (d.hp / d.maxHp), 5);
+      ctx.restore();
+    }
+  }
+
+  private drawAimPreviews(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    aimingFlags: [boolean, boolean],
+  ): void {
     if (state.phase !== 'PLAYING') return;
 
     for (const p of state.players) {
-      if (!p.alive) continue;
+      if (!p.alive || !aimingFlags[p.id]) continue;
       const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
       const preview = computeAimPreview(
         p.x,
@@ -324,9 +544,9 @@ export class GameRenderer {
 
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
-      ctx.globalAlpha = 0.45;
-      ctx.setLineDash([6, 8]);
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.65;
+      ctx.setLineDash([6, 7]);
       ctx.beginPath();
       ctx.moveTo(preview.p1.x, preview.p1.y);
       ctx.lineTo(preview.p2.x, preview.p2.y);
@@ -334,20 +554,55 @@ export class GameRenderer {
 
       if (preview.hasBounce) {
         ctx.strokeStyle = PALETTE.amber;
-        ctx.globalAlpha = 0.6;
-        ctx.setLineDash([4, 7]);
+        ctx.globalAlpha = 0.8;
+        ctx.setLineDash([4, 6]);
         ctx.beginPath();
         ctx.moveTo(preview.p2.x, preview.p2.y);
         ctx.lineTo(preview.p3.x, preview.p3.y);
         ctx.stroke();
 
-        // Bounce node dot
         ctx.setLineDash([]);
         ctx.fillStyle = PALETTE.amber;
         ctx.beginPath();
-        ctx.arc(preview.p2.x, preview.p2.y, 4, 0, Math.PI * 2);
+        ctx.arc(preview.p2.x, preview.p2.y, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
+    }
+  }
+
+  private drawDashAfterimages(ctx: CanvasRenderingContext2D, fx: FxManager): void {
+    for (const img of fx.dashAfterimages) {
+      const alpha = Math.max(0, (img.life / img.maxLife) * 0.45);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = img.color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(img.x, img.y, img.radius * (0.85 + 0.15 * (img.life / img.maxLife)), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawMuzzleFlashes(ctx: CanvasRenderingContext2D, fx: FxManager): void {
+    for (const mf of fx.muzzleFlashes) {
+      const t = mf.life / mf.maxLife;
+      ctx.save();
+      ctx.translate(mf.x, mf.y);
+      ctx.rotate(mf.angle);
+      ctx.globalAlpha = Math.max(0, t);
+      ctx.fillStyle = mf.color;
+
+      // Crisp flat-geometry wedge muzzle flash
+      const len = 20 * t + 8;
+      const spread = 10 * t + 4;
+      ctx.beginPath();
+      ctx.moveTo(-2, -spread * 0.45);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(-2, spread * 0.45);
+      ctx.closePath();
+      ctx.fill();
       ctx.restore();
     }
   }
@@ -430,13 +685,11 @@ export class GameRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // Bullet outer ring
     ctx.fillStyle = baseColor;
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp white core
     ctx.fillStyle = PALETTE.white;
     ctx.beginPath();
     ctx.arc(b.x, b.y, b.radius * 0.45, 0, Math.PI * 2);
@@ -452,7 +705,7 @@ export class GameRenderer {
   ): void {
     for (const p of state.players) {
       if (!p.alive) continue;
-      this.drawPlayer(ctx, p, fx.drainHp[p.id]);
+      this.drawPlayer(ctx, p, fx.drainHp[p.id], fx);
     }
   }
 
@@ -460,10 +713,28 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     p: Player,
     drainHp: number,
+    fx: FxManager,
   ): void {
     const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
     const isParrying = p.parryTimer > 0;
     const isDashing = p.dashTimer > 0;
+
+    // Recoil kickback offset (~5px opposite shot angle, decaying over 110ms)
+    const recoilT = fx.recoilTimer[p.id] / 0.11;
+    const recoilOffset = recoilT > 0 ? 5 * recoilT : 0;
+    const rx = p.x - Math.cos(fx.recoilAngle[p.id]) * recoilOffset;
+    const ry = p.y - Math.sin(fx.recoilAngle[p.id]) * recoilOffset;
+
+    // Idle breathing pulse (±2.5%)
+    const breath = 1 + 0.025 * Math.sin(fx.renderTime * 3.8 + p.id * 1.5);
+
+    // Velocity-aligned lean/stretch
+    const speed = Math.hypot(p.vx, p.vy);
+    const moveStretch = speed > 20 ? Math.min(0.07, (speed / 320) * 0.05) : 0;
+    const moveAngle = speed > 20 ? Math.atan2(p.vy, p.vx) : p.aimAngle;
+
+    // Shoot squash-and-stretch
+    const shootSquash = recoilT > 0 ? 0.09 * recoilT : 0;
 
     ctx.save();
 
@@ -472,53 +743,105 @@ export class GameRenderer {
       ctx.strokeStyle = PALETTE.white;
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.radius + 9, 0, Math.PI * 2);
+      ctx.arc(rx, ry, p.radius + 9, 0, Math.PI * 2);
       ctx.stroke();
     }
 
     // Hard offset shadow
     ctx.fillStyle = PALETTE.wallShadow;
     ctx.beginPath();
-    ctx.arc(p.x + 3, p.y + 3, p.radius, 0, Math.PI * 2);
+    ctx.arc(rx + 3, ry + 3, p.radius * breath, 0, Math.PI * 2);
     ctx.fill();
+
+    // Transformed puck body (breathing + velocity stretch + recoil squash)
+    ctx.save();
+    ctx.translate(rx, ry);
+    if (shootSquash > 0) {
+      ctx.rotate(fx.recoilAngle[p.id]);
+      ctx.scale(1 - shootSquash, 1 + shootSquash);
+      ctx.rotate(-fx.recoilAngle[p.id]);
+    }
+    if (moveStretch > 0) {
+      ctx.rotate(moveAngle);
+      ctx.scale(1 + moveStretch, 1 - moveStretch * 0.7);
+      ctx.rotate(-moveAngle);
+    }
+    ctx.scale(breath, breath);
 
     // Outer puck body
     ctx.fillStyle = isDashing ? PALETTE.white : color;
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+    ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp white core ring
+    // Counter-rotating inner geometric segmented ring
+    ctx.save();
+    ctx.rotate(fx.renderTime * (p.id === 0 ? 0.9 : -0.9));
     ctx.strokeStyle = PALETTE.white;
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.radius * 0.58, 0, Math.PI * 2);
-    ctx.stroke();
+    for (let seg = 0; seg < 3; seg++) {
+      const a0 = seg * ((Math.PI * 2) / 3);
+      ctx.beginPath();
+      ctx.arc(0, 0, p.radius * 0.56, a0, a0 + 1.35);
+      ctx.stroke();
+    }
+    ctx.restore();
 
-    // Aim barrel / direction pointer
-    const bx = p.x + Math.cos(p.aimAngle) * (p.radius + 6);
-    const by = p.y + Math.sin(p.aimAngle) * (p.radius + 6);
-    ctx.strokeStyle = PALETTE.white;
-    ctx.lineWidth = 5;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(
-      p.x + Math.cos(p.aimAngle) * (p.radius * 0.6),
-      p.y + Math.sin(p.aimAngle) * (p.radius * 0.6),
-    );
-    ctx.lineTo(bx, by);
-    ctx.stroke();
+    ctx.restore(); // end body transform
 
-    // Dash cooldown arc around puck when recharging
+    // Crisp directional aim chevron on rim
+    const cx = rx + Math.cos(p.aimAngle) * (p.radius + 5);
+    const cy = ry + Math.sin(p.aimAngle) * (p.radius + 5);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(p.aimAngle);
+    ctx.fillStyle = PALETTE.white;
+    ctx.beginPath();
+    ctx.moveTo(6, 0);
+    ctx.lineTo(-4, -5);
+    ctx.lineTo(-2, 0);
+    ctx.lineTo(-4, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Reload progress arc around puck edge + ready flash pulse
+    if (p.reloadTimer > 0 && p.reloadDuration > 0) {
+      const reloadFrac = 1 - p.reloadTimer / p.reloadDuration;
+      ctx.strokeStyle = PALETTE.white;
+      ctx.globalAlpha = 0.75;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(
+        rx,
+        ry,
+        p.radius + 4,
+        -Math.PI / 2,
+        -Math.PI / 2 + reloadFrac * Math.PI * 2,
+      );
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (fx.reloadReadyPulse[p.id] > 0) {
+      const pulseT = fx.reloadReadyPulse[p.id] / 0.22;
+      ctx.strokeStyle = PALETTE.white;
+      ctx.globalAlpha = pulseT * 0.85;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(rx, ry, p.radius + 4 + (1 - pulseT) * 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Dash cooldown arc (amber) when recharging
     if (p.dashCooldown > 0) {
       const readyFrac = 1 - p.dashCooldown / p.dashCooldownDuration;
       ctx.strokeStyle = PALETTE.amber;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(
-        p.x,
-        p.y,
-        p.radius + 5,
+        rx,
+        ry,
+        p.radius + 7,
         -Math.PI / 2,
         -Math.PI / 2 + readyFrac * Math.PI * 2,
       );
@@ -528,33 +851,29 @@ export class GameRenderer {
     // Floating numeric HP bar above puck
     const barW = 64;
     const barH = 10;
-    const barX = p.x - barW / 2;
-    const barY = p.y - p.radius - 26;
+    const barX = rx - barW / 2;
+    const barY = ry - p.radius - 28;
 
-    // Bar background
     ctx.fillStyle = PALETTE.wallShadow;
     ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
 
-    // Delayed white damage-drain trail
     const drainFrac = Math.max(0, Math.min(1, drainHp / p.maxHp));
     ctx.fillStyle = PALETTE.white;
     ctx.fillRect(barX, barY, barW * drainFrac, barH);
 
-    // Actual HP fill
     const hpFrac = Math.max(0, Math.min(1, p.hp / p.maxHp));
     ctx.fillStyle = color;
     ctx.fillRect(barX, barY, barW * hpFrac, barH);
 
-    // Bold integer HP text (>= 18px logical font size)
     ctx.font = `900 18px ${FONT_FAMILY}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.strokeStyle = PALETTE.wallShadow;
     ctx.lineWidth = 4;
     const hpText = `${Math.ceil(p.hp)}`;
-    ctx.strokeText(hpText, p.x, barY - 3);
+    ctx.strokeText(hpText, rx, barY - 3);
     ctx.fillStyle = PALETTE.white;
-    ctx.fillText(hpText, p.x, barY - 3);
+    ctx.fillText(hpText, rx, barY - 3);
 
     ctx.restore();
   }
@@ -562,7 +881,6 @@ export class GameRenderer {
   private drawFx(ctx: CanvasRenderingContext2D, fx: FxManager): void {
     ctx.save();
 
-    // Expanding rings
     for (const r of fx.rings) {
       const alpha = Math.max(0, r.life / r.maxLife);
       ctx.globalAlpha = alpha;
@@ -573,7 +891,6 @@ export class GameRenderer {
       ctx.stroke();
     }
 
-    // Particles
     for (const p of fx.particles) {
       if (!p.active) continue;
       const alpha = Math.max(0, p.life / p.maxLife);
@@ -582,7 +899,6 @@ export class GameRenderer {
       ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
     }
 
-    // Floating damage / parry popups
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const pop of fx.popups) {
@@ -609,7 +925,6 @@ export class GameRenderer {
   ): void {
     ctx.save();
 
-    // 80px HUD Header Bar
     ctx.fillStyle = PALETTE.hudBg;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, 80);
     ctx.fillStyle = PALETTE.hudBorder;
@@ -618,23 +933,26 @@ export class GameRenderer {
     const p1 = state.players[0];
     const p2 = state.players[1];
 
-    // P1 Mirrored HP Bar (Left)
     this.drawHudPlayerPanel(ctx, p1, fx.drainHp[0], 60, false, state.roundsToWin);
-    // P2 Mirrored HP Bar (Right)
     this.drawHudPlayerPanel(ctx, p2, fx.drainHp[1], 1220, true, state.roundsToWin);
 
-    // Center Round + Map Badge
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `900 18px ${FONT_FAMILY}`;
     ctx.fillStyle = PALETTE.white;
-    ctx.fillText(`R${state.round} · ${state.mapName}`, 488, 28);
+    ctx.fillText(`R${state.round} · ${state.mapName}`, 470, 26);
 
-    ctx.font = `700 18px ${FONT_FAMILY}`;
-    ctx.fillStyle = PALETTE.amber;
-    ctx.fillText(`FT${state.roundsToWin}`, 488, 54);
+    if (state.chaos.activeEvent) {
+      ctx.font = `900 18px ${FONT_FAMILY}`;
+      ctx.fillStyle = PALETTE.hazardRed;
+      ctx.fillText(`CHAOS: ${state.chaos.activeLabel}`, 470, 54);
+    } else {
+      ctx.font = `700 18px ${FONT_FAMILY}`;
+      ctx.fillStyle = PALETTE.amber;
+      ctx.fillText(`FT${state.roundsToWin}`, 470, 54);
+    }
 
-    // Mute Toggle Button in HUD
+    // Mute Toggle Button
     const m = this.muteButtonRect;
     ctx.fillStyle = isMuted ? '#2A1822' : '#182230';
     ctx.fillRect(m.x, m.y, m.w, m.h);
@@ -646,7 +964,7 @@ export class GameRenderer {
     ctx.fillStyle = PALETTE.white;
     ctx.fillText(isMuted ? 'MUTE' : 'SFX', m.x + m.w / 2, m.y + m.h / 2);
 
-    // TOUCH UI Toggle Button in HUD
+    // TOUCH UI Toggle Button
     const t = this.touchToggleRect;
     ctx.fillStyle = touchUiEnabled ? '#132A34' : '#181C26';
     ctx.fillRect(t.x, t.y, t.w, t.h);
@@ -671,16 +989,14 @@ export class GameRenderer {
   ): void {
     const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
     const label = p.id === 0 ? 'P1' : 'P2';
-    const barW = 310;
+    const barW = 290;
     const barH = 22;
     const barX = alignRight ? anchorX - barW : anchorX;
     const barY = 16;
 
-    // Bar frame
     ctx.fillStyle = '#181C26';
     ctx.fillRect(barX, barY, barW, barH);
 
-    // Drain trail
     const drainFrac = Math.max(0, Math.min(1, drainHp / p.maxHp));
     ctx.fillStyle = PALETTE.white;
     if (alignRight) {
@@ -689,7 +1005,6 @@ export class GameRenderer {
       ctx.fillRect(barX, barY, barW * drainFrac, barH);
     }
 
-    // Actual HP
     const hpFrac = Math.max(0, Math.min(1, p.hp / p.maxHp));
     ctx.fillStyle = color;
     if (alignRight) {
@@ -702,19 +1017,17 @@ export class GameRenderer {
     ctx.lineWidth = 2;
     ctx.strokeRect(barX, barY, barW, barH);
 
-    // Player label + numeric HP
     ctx.font = `900 18px ${FONT_FAMILY}`;
     ctx.textBaseline = 'middle';
     ctx.fillStyle = PALETTE.white;
     if (alignRight) {
       ctx.textAlign = 'right';
-      ctx.fillText(`${Math.ceil(p.hp)} HP · ${label}`, anchorX, 56);
+      ctx.fillText(`${Math.ceil(p.hp)}/${p.maxHp} · ${label}`, anchorX, 56);
     } else {
       ctx.textAlign = 'left';
-      ctx.fillText(`${label} · ${Math.ceil(p.hp)} HP`, anchorX, 56);
+      ctx.fillText(`${label} · ${Math.ceil(p.hp)}/${p.maxHp}`, anchorX, 56);
     }
 
-    // Round score pips
     const pipSize = 14;
     const pipGap = 8;
     for (let i = 0; i < roundsToWin; i++) {
@@ -731,13 +1044,31 @@ export class GameRenderer {
     }
   }
 
+  private drawChaosTelegraph(ctx: CanvasRenderingContext2D, state: GameState): void {
+    if (state.phase !== 'PLAYING' || !state.chaos.warningEvent) return;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 59, 48, 0.92)';
+    ctx.fillRect(320, 96, 640, 48);
+    ctx.strokeStyle = PALETTE.superAmber;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(320, 96, 640, 48);
+
+    ctx.font = `900 22px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = PALETTE.superAmber;
+    ctx.fillText(`[ ! ] CHAOS EVENT: ${state.chaos.warningLabel}`, LOGICAL_WIDTH / 2, 120);
+    ctx.restore();
+  }
+
   private drawOverlayBanners(ctx: CanvasRenderingContext2D, state: GameState): void {
     if (state.phase === 'ROUND_OVER' && state.roundWinner !== null) {
       const winnerColor = state.roundWinner === 0 ? PALETTE.p1 : PALETTE.p2;
       const label = state.roundWinner === 0 ? 'P1 WINS ROUND' : 'P2 WINS ROUND';
 
       ctx.save();
-      ctx.fillStyle = 'rgba(9, 10, 14, 0.68)';
+      ctx.fillStyle = 'rgba(9, 10, 14, 0.72)';
       ctx.fillRect(340, 295, 600, 120);
       ctx.strokeStyle = winnerColor;
       ctx.lineWidth = 4;
@@ -749,6 +1080,10 @@ export class GameRenderer {
       ctx.fillStyle = winnerColor;
       ctx.fillText(label, LOGICAL_WIDTH / 2, 355);
       ctx.restore();
+    }
+
+    if (state.phase === 'DRAFT' && state.draftPlayerId !== null) {
+      this.drawDraftOverlay(ctx, state);
     }
 
     if (state.phase === 'MATCH_OVER' && state.matchWinner !== null) {
@@ -773,7 +1108,6 @@ export class GameRenderer {
         355,
       );
 
-      // REMATCH button
       const r = this.rematchButtonRect;
       ctx.fillStyle = winnerColor;
       ctx.fillRect(r.x, r.y, r.w, r.h);
@@ -784,8 +1118,120 @@ export class GameRenderer {
       ctx.font = `900 26px ${FONT_FAMILY}`;
       ctx.fillStyle = PALETTE.bgOuter;
       ctx.fillText('REMATCH [R]', r.x + r.w / 2, r.y + r.h / 2);
-
       ctx.restore();
+    }
+  }
+
+  private drawDraftOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
+    const drafter = state.players[state.draftPlayerId!];
+    const pColor = drafter.id === 0 ? PALETTE.p1 : PALETTE.p2;
+    const pName = drafter.id === 0 ? 'PLAYER 1' : 'PLAYER 2';
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(9, 10, 14, 0.86)';
+    ctx.fillRect(0, 80, LOGICAL_WIDTH, LOGICAL_HEIGHT - 80);
+
+    // Header
+    ctx.font = `900 34px ${FONT_FAMILY}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = pColor;
+    ctx.fillText(`${pName} — SNAP DRAFT`, LOGICAL_WIDTH / 2, 138);
+
+    ctx.font = `700 20px ${FONT_FAMILY}`;
+    ctx.fillStyle = PALETTE.white;
+    ctx.fillText(
+      `TAP OR PRESS [1] [2] [3] · ${Math.ceil(state.draftTimer)}s`,
+      LOGICAL_WIDTH / 2,
+      178,
+    );
+
+    // 6s countdown bar
+    const barW = 540;
+    const barX = (LOGICAL_WIDTH - barW) / 2;
+    ctx.fillStyle = '#1B1F2A';
+    ctx.fillRect(barX, 204, barW, 10);
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillRect(barX, 204, barW * Math.max(0, Math.min(1, state.draftTimer / 6.0)), 10);
+
+    // 3 Large High-Contrast Cards
+    for (let i = 0; i < state.draftChoices.length && i < this.draftCardRects.length; i++) {
+      const cardId = state.draftChoices[i];
+      const def = CARD_MAP[cardId];
+      const rect = this.draftCardRects[i];
+      const tagColor = TAG_COLORS[def.tag];
+      const stacks = getCardStacks(drafter, cardId);
+
+      // Card shadow
+      ctx.fillStyle = '#050608';
+      ctx.fillRect(rect.x + 6, rect.y + 6, rect.w, rect.h);
+
+      // Card body
+      ctx.fillStyle = '#151924';
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+      ctx.strokeStyle = tagColor;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
+
+      // Tag pill
+      ctx.fillStyle = tagColor;
+      ctx.fillRect(rect.x + 18, rect.y + 18, 128, 30);
+      ctx.font = `900 18px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = PALETTE.bgOuter;
+      ctx.fillText(def.tag, rect.x + 82, rect.y + 33);
+
+      // Keybind badge [1] [2] [3]
+      ctx.fillStyle = '#232838';
+      ctx.fillRect(rect.x + rect.w - 54, rect.y + 18, 36, 30);
+      ctx.fillStyle = PALETTE.white;
+      ctx.fillText(`${i + 1}`, rect.x + rect.w - 36, rect.y + 33);
+
+      // Card Name
+      ctx.font = `900 26px ${FONT_FAMILY}`;
+      ctx.textAlign = 'left';
+      ctx.fillStyle = PALETTE.white;
+      ctx.fillText(def.name, rect.x + 20, rect.y + 92);
+
+      // Stack indicator
+      ctx.font = `700 18px ${FONT_FAMILY}`;
+      ctx.fillStyle = PALETTE.amber;
+      ctx.fillText(`STACK ${stacks + 1} / ${def.maxStacks}`, rect.x + 20, rect.y + 126);
+
+      // Wrapped description (>= 18px font)
+      ctx.font = `700 20px ${FONT_FAMILY}`;
+      ctx.fillStyle = '#D5DCEB';
+      this.drawWrappedText(ctx, def.description, rect.x + 20, rect.y + 172, rect.w - 40, 28);
+    }
+
+    ctx.restore();
+  }
+
+  private drawWrappedText(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    maxWidth: number,
+    lineHeight: number,
+  ): void {
+    const words = text.split(' ');
+    let line = '';
+    let curY = y;
+
+    for (const word of words) {
+      const testLine = line ? `${line} ${word}` : word;
+      if (ctx.measureText(testLine).width > maxWidth && line) {
+        ctx.fillText(line, x, curY);
+        line = word;
+        curY += lineHeight;
+      } else {
+        line = testLine;
+      }
+    }
+    if (line) {
+      ctx.fillText(line, x, curY);
     }
   }
 }

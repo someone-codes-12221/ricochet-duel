@@ -38,6 +38,24 @@ function dispatchAudioForEvents(events: SimEvent[]): void {
       case 'parry':
         void audioManager.playSfx('parry');
         break;
+      case 'pillar_break':
+        void audioManager.playSfx('pillar_break');
+        break;
+      case 'boost_gate':
+        void audioManager.playSfx('overcharge');
+        break;
+      case 'chaos_warn':
+        void audioManager.playSfx('chaos_warn');
+        break;
+      case 'chaos_start':
+        void audioManager.playBgm('chaos');
+        break;
+      case 'card_pick':
+        void audioManager.playSfx('card_pick');
+        break;
+      case 'round_start':
+        void audioManager.playBgm('duel');
+        break;
       case 'ko':
         void audioManager.playSfx('ko');
         break;
@@ -65,6 +83,7 @@ function bootstrap(): void {
     fx.resetForRound(state.players[0].hp, state.players[1].hp);
     input.resetAimDefaults();
     void audioManager.playSfx('ui_click');
+    void audioManager.playBgm('duel');
   };
 
   const input = new InputController(canvas, renderer, {
@@ -79,6 +98,14 @@ function bootstrap(): void {
         void audioManager.playSfx('ui_click');
         return true;
       }
+      if (state.phase === 'DRAFT') {
+        for (let i = 0; i < state.draftChoices.length && i < renderer.draftCardRects.length; i++) {
+          if (pointInRect(lx, ly, renderer.draftCardRects[i])) {
+            input.pickDraftCard(i);
+            return true;
+          }
+        }
+      }
       if (state.phase === 'MATCH_OVER' && pointInRect(lx, ly, renderer.rematchButtonRect)) {
         startRematch();
         return true;
@@ -92,7 +119,6 @@ function bootstrap(): void {
     },
   });
 
-  // Preload audio assets cleanly (silent fallback if .mp3 files are absent)
   audioManager.preloadAll();
   void audioManager.playBgm('duel');
 
@@ -121,8 +147,14 @@ function bootstrap(): void {
       }
     }
 
-    fx.update(rawDt, [state.players[0].hp, state.players[1].hp]);
-    renderer.render(state, fx, audioManager.isMuted(), input.getTouchOverlayState());
+    fx.update(rawDt, state.players);
+    renderer.render(
+      state,
+      fx,
+      audioManager.isMuted(),
+      input.getTouchOverlayState(),
+      input.getAimingFlags(),
+    );
 
     requestAnimationFrame(frame);
   };
