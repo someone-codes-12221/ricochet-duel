@@ -1,0 +1,305 @@
+# RICOCHET DUEL — Master Game Design Document & AI Agent Build Spec
+
+You are building **RICOCHET DUEL**, a fast-paced 1v1 high-contrast arcade web game built for **CrazyGames**.
+Follow this document strictly as the single source of truth for gameplay math, architecture, visual style, custom audio wiring, and phased implementation. Do NOT invent extra game modes, ranked ladders, or procedural synth audio.
+
+---
+
+## 1. Core Concept & Scope Lock
+
+- **Genre:** 1v1 Top-Down Arcade Ricochet Brawler (single unified game mode).
+- **Core Hook:** Every match merges **ROUNDS-style stacking modifier drafts** (between rounds) with **Clash Royale–style escalating Live Arena Chaos Events** (mid-round).
+- **Single Mode Policy:** There is ONLY ONE core gameplay mode (**DUEL**). Players launch straight into a match against a Smart Bot (Phase 1), Local 2P on one keyboard (Phase 1), or Online 1v1 + Bot Backfill (Phase 2).
+- **No Ranked Mode in v1:** Progression is strictly casual/arcade (Shards currency, Win Streak counter, Cosmetic Shop unlocks).
+- **Visuals & Audio:** All graphics are procedural HTML5 2D Canvas (zero external image sprites). All SFX and BGM are custom user-supplied `.mp3` files loaded via a resilient Web Audio `AudioManager`. Target production bundle size: under 5 MB total (well under CrazyGames' 20 MB mobile homepage cap).
+
+---
+
+## 2. Tech Stack & Hard Engineering Rules
+
+- **Frontend:** Vite + TypeScript (strict mode) + HTML5 2D Canvas + Web Audio API (`AudioManager` for custom `.mp3` SFX/BGM).
+- **Vite Config Rule:** MUST set `base: './'` in `vite.config.ts` so all built asset paths are strictly relative (CrazyGames rejects absolute `/assets/...` paths).
+- **Deterministic Simulation Boundary (CRITICAL FOR PHASE 2 WEBSOCKETS):**
+  - Everything in `src/sim/` MUST be 100% pure TypeScript.
+  - `src/sim/` MUST NOT import `window`, `document`, `CanvasRenderingContext2D`, `AudioContext`, or `Math.random()`.
+  - Use a seeded PRNG (`mulberry32`) stored inside `GameState` for all randomness (card rolls, Chaos Event selection, scatter angles).
+  - Run simulation on a strict **fixed timestep (`FIXED_DT = 1 / 60`)** with an accumulator capped at `0.1s` so physics behave identically across 60Hz, 120Hz, 144Hz, and 165Hz monitors.
+  - All player actions flow through a serializable `PlayerInput` struct (`moveX`, `moveY`, `aimAngle`, `fire`, `dash`, `cardPickIndex`). Bots, Local P2, and future Phase 2 WebSockets all produce the exact same `PlayerInput`.
+
+---
+
+## 3. Gameplay Loop & Combat Math
+
+### 3.1 Match Structure
+- **Win Condition:** First player to win **5 rounds** wins the match.
+- **Round 1:** Baseline skill round (no modifiers active yet).
+- **Between Rounds (Snap Draft):**
+  - The **loser of the previous round** enters a **6-second Card Draft** picking 1 of 3 unique random modifier cards.
+  - If the timer expires, auto-pick card #1.
+  - Selected cards **stack permanently** for the rest of the match.
+  - **Match Point Twist (4–4 tie):** Both players receive 1 random bonus card before the final deciding round.
+- **Instant Rematch:** End-of-match screen offers **REMATCH** (resets cards & starts new match in 1 click) and **SHOP**.
+
+### 3.2 Numeric Health Bars & Damage Scaling
+- **Base HP:** `100 HP` per player (modifiable by cards).
+- **HP Display:** Every puck renders a crisp, high-contrast **numeric HP bar** floating cleanly above it (bar fill + delayed white damage-drain trail + bold integer HP text like `100`, `70`, `25`), plus mirrored player HP headers in the top HUD.
+- **Base Weapon Stats:**
+  - Magazine: `1` active shot base (reloads automatically `0.55s` after firing, or immediately on bullet expiry if faster).
+  - Max Bounces: `3` wall ricochets before expiring (base).
+  - Base Bullet Speed: `620 px/s` (in `1280x720` logical space).
+  - Self-Damage Rule: Your own bullet CANNOT hurt you before its 1st bounce. After **Bounce 1+**, your bullet turns active for BOTH players (self-damage deals 75% damage so bank shots carry thrilling risk).
+- **Ricochet Damage Escalation (The Core Skill Reward):**
+  - `0 bounces` (Direct hit): **25 DMG**
+  - `1 bounce` (**OVERCHARGED** — turns amber, +20% speed): **40 DMG**
+  - `2+ bounces` (**SUPERCHARGED** — larger glow/trail, +35% speed): **60 DMG**
+  - **Parry-Reflected Shot:** Resets bounce count to `1`, boosts speed by `1.45x`, and adds **+50% DMG** (with 90ms freeze-frame hitstop).
+- **Dash / Parry Move:**
+  - Cooldown: `1.8s` base.
+  - Distance/Duration: Quick `0.14s` burst impulse in movement direction.
+  - Built-in **Parry Window:** First `0.11s` of Dash reflects incoming enemy bullets back along the player's aim vector (triggers Parry FX + `parry.mp3` + hitstop). Base Dash does NOT give full invulnerability against body-trapped bullets after the parry window.
+- **Hard Entity Cap (Performance Safety):**
+  - Max `28` active bullets in the arena simultaneously. If a split/burst exceeds 28, pop the oldest bullet in a small spark burst.
+
+### 3.3 Unified Live Arena Chaos Events
+To keep every round dynamic and prevent stalemates, Chaos Events are baked directly into the main DUEL loop:
+- **Trigger Timing:** First event triggers at `t = 10s` into every round, with a **1.5s visual/audio warning telegraph** (`[ ! ] CHAOS EVENT: PINBALL FEVER` + `chaos_warn.mp3`). A new event rotates in every `12s` thereafter.
+- **6 Built-In Chaos Events:**
+  1. **BLACK HOLE:** A gravity vortex opens at arena center for `10s`, pulling bullets into curving orbital arcs (pucks feel mild pull).
+  2. **PINBALL FEVER:** 4 high-contrast circular bumpers pop up symmetrically in the arena for `12s`. Bullets hitting a bumper gain `+35% speed` and `+10 DMG`.
+  3. **MEGA CALIBRE:** All bullets fired or active scale to `2.2x radius` for `8s`.
+  4. **BLACK ICE:** Floor friction drops by 80% for `10s` (air-hockey drift momentum).
+  5. **OVERDRIVE:** Reload cooldown and Dash cooldown are halved (`0.5x`) for `8s`.
+  6. **SHRINKING RING:** Always forces the final event at `t = 34s` (or randomly after `t = 22s`): red hazard borders close inward smoothly, dealing `15 DMG/sec` outside the safe zone.
+
+---
+
+## 4. Exact 15-Card Modifier Pool (Stackable)
+
+Implement all 15 cards as data-driven modifier objects in `src/sim/cards.ts`. Every card has an `id`, `name`, `tag` (`OFFENSE` | `PHYSICS` | `DEFENSE` | `MOBILITY`), concise 1-line description (<= 10 words), and stack limit.
+
+| # | Card Name | Tag | Exact Mechanical Effect | Max Stacks |
+|---|---|---|---|---|
+| 1 | **MITOSIS** | OFFENSE | Bullet splits into 2 shots (±18°) on its 1st bounce (70% dmg each) | 2 |
+| 2 | **BACKFIRE** | OFFENSE | Fires a second bullet simultaneously directly behind you | 2 |
+| 3 | **SCATTER** | OFFENSE | +2 bullets per shot in a tight fan (±12°), -25% dmg per bullet | 2 |
+| 4 | **HEAVY SLUG** | OFFENSE | +15 base DMG, +35% bullet radius, +25% reload time | 3 |
+| 5 | **OVERCLOCK** | PHYSICS | Every wall bounce adds +25% speed and +10 bonus DMG | 3 |
+| 6 | **PHANTOM WALL** | PHYSICS | Bullets pass straight through the 1st wall they touch | 1 |
+| 7 | **MAGNETIC ARC** | PHYSICS | Bullets gently home toward nearest opponent after 1st bounce | 2 |
+| 8 | **RICOCHET+** | PHYSICS | +3 max wall bounces and +15% bullet speed | 3 |
+| 9 | **VAMPIRIC** | DEFENSE | Dealing bullet damage heals you for 30% of damage dealt | 2 |
+| 10 | **AEGIS PLATING** | DEFENSE | +35 Max HP immediately (heals +35 on round start) | 3 |
+| 11 | **GLASS CANNON** | DEFENSE | +50% all bullet DMG, -30 Max HP (min 40 HP) | 2 |
+| 12 | **SECOND WIND** | DEFENSE | Once per round, surviving fatal hit leaves you at 15 HP + shockwave | 1 |
+| 13 | **PARRY MASTER** | MOBILITY | Parry window doubled (`0.22s`); reflected shots deal +100% DMG | 2 |
+| 14 | **PHASE BLINK** | MOBILITY | Dash teleports instantly through arena walls | 1 |
+| 15 | **DECOY SHELL** | MOBILITY | Dashing drops a 30-HP decoy that blocks shots & explodes (20 DMG) | 2 |
+
+---
+
+## 5. Arena Maps (6 Geometric Layouts)
+
+Logical arena bounds: `1280 × 720` with `80px` HUD header reserve (playable box: `x: 60..1220, y: 90..680`). Rotate maps cleanly each round:
+1. **THE BOX:** 2 central staggered rectangular cover blocks (clean introductory map).
+2. **DIAMOND MIRRORS:** 4 angled 45° corner deflectors + center diamond pillar (built for cross-map trick shots).
+3. **CORRIDORS:** 3 parallel horizontal walls with alternating gaps (forces banking around corners).
+4. **CRACKED PILLARS:** 6 destructible pillars (each has 50 HP; shatters cleanly when hit by Overcharged shots).
+5. **PINBALL CROSS:** Rotating/static central cross barrier + 2 permanent bounce bumpers.
+6. **BOOST GATES:** 2 vertical speed-gate strips in the center; bullets passing through instantly become Overcharged (+40% speed).
+
+---
+
+## 6. Visual Direction: High-Contrast Arcade (800×450 Readability)
+
+- **Viewport Scaling:** Render logically at `1280 × 720`, letterboxed cleanly to fit any aspect ratio (including CrazyGames' `800 × 450` desktop iframe and mobile landscape). Cap `devicePixelRatio` at `2` on desktop and `1` on mobile/low-memory devices.
+- **Color Palette (Strict Flat High-Contrast — Zero Muddy Gradients):**
+  - Arena Floor: `#111319` with subtle `#1B1F2A` 40px crisp geometric grid.
+  - Solid Walls: `#F3F4F8` fill with `#090A0E` 4px hard offset shadow and sharp borders.
+  - Destructible Walls: `#525B70` with visible crack lines as HP drops.
+  - Player 1: `#00E5FF` (Electric Cyan) with `#FFFFFF` core ring.
+  - Player 2 / Bot: `#FF2E63` (Crimson Coral) with `#FFFFFF` core ring.
+  - Overcharged Bullet: `#FFB800` (Signal Amber) — instantly signals high lethality.
+  - Chaos Telegraph / Hazard: `#FF3B30` / `#FFE600` warning stripes.
+- **Typography & UI Scale:**
+  - Bold geometric sans-serif (`system-ui, "Space Grotesk", sans-serif`, `900` weight for numbers/banners).
+  - Minimum logical font size: `18px` (guarantees >= 11px rendered size inside an `800 × 450` iframe).
+  - Crisp floating damage numbers (`-25`, `-40!`, `PARRY!`, `OVERCHARGE!`) pop upward with ease-out fade.
+- **Arcade Juice Checklist:**
+  - Hitstop: `40ms` on Overcharged hit, `90ms` + 2-frame monochrome invert flash on Parry or Round KO.
+  - Screen shake: Proportional to damage dealt (capped cleanly so it never disorients).
+  - Aim indicator: Clean dotted laser preview showing the **exact 1st wall bounce angle** up to `220px` post-bounce (teaches bank shots visually in 2 seconds with zero tutorial text).
+
+---
+
+## 7. Custom Audio Architecture (`src/audio/audioManager.ts`)
+
+Do **NOT** generate procedural Web Audio synth sounds. All SFX and BGM are user-supplied `.mp3` files.
+
+### 7.1 AudioManager Rules
+- Implement `src/audio/audioManager.ts` using the **Web Audio API (`AudioContext` + `AudioBuffer`)** for low-latency SFX playback and seamless BGM looping.
+- Load all audio via strictly relative paths (`./audio/sfx/...`, `./audio/bgm/...`) so Vite (`base: './'`) works on CrazyGames.
+- **Zero-Crash Missing File Fallback:** If a file fails to fetch or does not exist yet during development, log a single non-fatal console warning and treat `playSfx(id)` / `playBgm(id)` as a clean no-op. NEVER throw uncaught promise errors or block game boot.
+- **Browser Autoplay Unlock:** Resume `AudioContext` on the first pointer/key gesture and start menu BGM immediately after unlock.
+- **Bounce Pitch Scaling:** Support an optional `pitch` (`playbackRate`) parameter on `playSfx(id, { pitch, volume })` so wall ricochets scale up cleanly (`1.0`, `1.18`, `1.36`, `1.55`) using a single `bounce.mp3` file.
+- **Mix Controls:** Expose separate `sfxVolume`, `bgmVolume`, and a quick HUD mute toggle persisted in storage.
+- **CrazyGames Ad & Tab Compliance:** Expose `pauseAll()` / `resumeAll()` (or master gain mute) wired into CrazyGames `adStarted` / `adFinished` / `adError` callbacks AND `document.visibilitychange` (mute cleanly when player switches tabs).
+
+### 7.2 Required Folder & Filename Contract (`public/audio/`)
+Wire these exact sound IDs to these file paths inside `src/audio/audioManager.ts`:
+
+**BGM (`public/audio/bgm/`):**
+- `menu.mp3` — Title & Shop loop
+- `duel.mp3` — Main combat loop
+- `chaos.mp3` — Optional faster/intense layer or switch during Chaos Events (fallback to `duel.mp3` if missing)
+
+**SFX (`public/audio/sfx/`):**
+- `shoot.mp3` — Firing a shot
+- `bounce.mp3` — Wall ricochet (pitched up per bounce in code)
+- `overcharge.mp3` — Bullet turning Overcharged / Boost Gate pass
+- `hit.mp3` — Normal bullet hit
+- `hit_heavy.mp3` — Overcharged / Supercharged hit
+- `dash.mp3` — Dash whoosh
+- `parry.mp3` — Parry deflect clang (triggers on hitstop)
+- `ko.mp3` — Player elimination / round KO
+- `pillar_break.mp3` — Destructible wall shatter
+- `chaos_warn.mp3` — 1.5s Chaos Event warning telegraph
+- `card_pick.mp3` — Selecting a draft card
+- `ui_click.mp3` — Menu / shop button click
+- `shop_buy.mp3` — Unlocking a cosmetic
+- `victory.mp3` — Match win sting
+
+### 7.3 Cosmetic Audio Hooks
+Allow Kill FX and Parry FX cosmetic definitions to specify an optional `sfxOverride` filename (falls back to default `ko.mp3` / `parry.mp3` if omitted or missing).
+
+---
+
+## 8. Controls & Smart Bot AI
+
+### 8.1 Controls
+- **Desktop 1P (vs Bot / Future Online):** `WASD` or Arrow Keys to move · Mouse to aim · `LMB` to fire · `Space` or `RMB` to Dash-Parry.
+- **Desktop Local 2P (Shared Keyboard):**
+  - P1: `WASD` move/aim · `F` fire · `G` Dash-Parry.
+  - P2: `Arrow Keys` move/aim · `K` (or `/`) fire · `L` (or `.`) Dash-Parry.
+- **Mobile Touch Controls:**
+  - ONLY enable when CrazyGames `SDK.user.systemInfo.device.type` is `'mobile'` or `'tablet'` (fallback outside CrazyGames: coarse pointer media query `(pointer: coarse)` — NEVER `ontouchstart`).
+  - Left virtual joystick (move), Right virtual joystick (aim + release to fire), dedicated right-thumb `DASH/PARRY` button.
+
+### 8.2 Smart Bot AI (`src/ai/bot.ts`)
+- 3 selectable / adaptive tiers (`ROOKIE`, `SHARP`, `TRICKSHOT` — defaults to adaptive based on player win streak).
+- **Behaviors:**
+  - **Bullet Threat Dodge:** Projects active bullet rays 0.45s ahead; strafes perpendicular or triggers Dash-Parry if impact is imminent.
+  - **Bank-Shot Solver:** Samples 12 candidate angles; prioritizes clear direct line-of-sight OR valid 1-bounce wall reflection hitting the player.
+  - **Chaos Awareness:** Avoids Shrinking Ring hazard walls and steers clear of Black Hole center.
+  - **Humanization:** Adds small aim jitter and reaction delay (`140ms–260ms`) so the bot feels fun and beatable, never frame-perfect aimbot.
+
+---
+
+## 9. Cosmetics Shop & Monetization Economy
+
+All cosmetics are **100% visual/audio only** (zero stat advantages) and rendered procedurally in Canvas 2D so they work cleanly in the shop preview AND in-game.
+
+- **Currency:** **Shards** (`◆`)
+  - Match Completion: `+25 ◆` (Loss) / `+60 ◆` (Win)
+  - Streak Bonus: `+15 ◆` per consecutive win (capped at `+60 ◆`)
+  - Rewarded Video Ad Button in Shop / Post-Match: `+100 ◆` ("Watch Ad for +100 Shards") OR **"Free 1-Match Mythic Trial"**
+- **4 Cosmetic Categories (v1 Catalog):**
+  1. **Shell Skins (6):** `DEFAULT RING`, `HEX CORE`, `CRACKED CERAMIC`, `RETRO PIXEL`, `TARGET RETICLE`, `GOLD CROWN`
+  2. **Bullet Trails (5):** `CLEAN LINE`, `DASHED INK`, `SPARK STREAM`, `PRISM RIBBON`, `LIGHTNING ARC`
+  3. **Kill FX (5):** `SHARD BURST`, `GLASS SHATTER`, `INK STAMP`, `MONOCHROME FLASH`, `SHOCKWAVE NOVA`
+  4. **Parry FX (4):** `WHITE RING`, `COMIC CLASH`, `DIAMOND FLARE`, `CROSS SLASH`
+- **Future IAP Hook:** Define a clean `PurchaseProvider` interface in `src/platform/store.ts` supporting `shards`, `rewarded_ad`, and stubbed `xsolla_iap` SKUs so CrazyGames Full Launch Xsolla IAP plugs in later with zero UI rewrite.
+
+---
+
+## 10. CrazyGames SDK v3 Integration Contract
+
+Include `<script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>` in `index.html` `<head>`.
+Wrap ALL SDK calls inside `src/platform/crazygames.ts` with defensive guards so local `localhost` dev works seamlessly even when offline or `environment === 'disabled'`.
+
+- **Initialization:**
+  - Call `await window.CrazyGames.SDK.init()` before mounting game menus.
+  - Call `SDK.game.loadingStart()` on boot and `SDK.game.loadingStop()` once ready for title screen.
+- **Gameplay Lifecycle:**
+  - Call `SDK.game.gameplayStart()` when active round play begins/resumes.
+  - Call `SDK.game.gameplayStop()` on menus, Card Draft overlay, Pause, Shop, Match Over, or Ad playback.
+  - Call `SDK.game.happytime()` on a Match Victory or 3+ Win Streak.
+- **Ads (Mandatory 3-Callback Pattern):**
+  - Midgame ad: Trigger `SDK.ad.requestAd('midgame', { adStarted, adFinished, adError })` ONLY between completed matches (never mid-round), with a minimum 3-minute client cooldown.
+  - Rewarded ad: Trigger `SDK.ad.requestAd('rewarded', { adStarted, adFinished, adError })` from Shop / Post-Match reward buttons. Grant reward ONLY inside `adFinished`.
+  - ALWAYS mute `AudioManager` and pause the simulation loop inside `adStarted`, and resume/unmute inside both `adFinished` and `adError`.
+- **Auth & Cloud Save:**
+  - Read username via `SDK.user.getUser()` if `SDK.user.isUserAccountAvailable` is true; display guest name otherwise.
+  - Persist Shards, unlocked cosmetics, equipped loadout, and win streak using `SDK.data.setItem` / `SDK.data.getItem`, mirroring cleanly to `localStorage` as fallback.
+- **Invites (Phase 2 Ready):**
+  - Scaffold `getInviteRoomId()` (`SDK.game.getInviteParam('roomId')`), `createInviteLink(roomId)` (`SDK.game.inviteLink({ roomId })`), and `updateRoom()` wrappers in `src/platform/crazygames.ts`.
+- **Forbidden UI:** Do NOT add a custom Fullscreen button (CrazyGames provides its own frame button).
+
+---
+
+## 11. Required Project File Structure
+
+```text
+ricochet-duel/
+├── index.html
+├── vite.config.ts            # base: './'
+├── tsconfig.json
+├── public/
+│   └── audio/
+│       ├── bgm/              # menu.mp3, duel.mp3, chaos.mp3
+│       └── sfx/              # shoot.mp3, bounce.mp3, parry.mp3, etc.
+└── src/
+    ├── main.ts               # Boot, SDK init, main RAF loop + fixed-dt accumulator
+    ├── sim/                  # 100% PURE DETERMINISTIC SIMULATION (NO DOM/AUDIO)
+    │   ├── types.ts          # GameState, Player, Bullet, Wall, Card, ChaosEvent, PlayerInput
+    │   ├── rng.ts            # Seeded mulberry32 PRNG
+    │   ├── physics.ts        # Circle-segment raycast, exact ricochet reflection, collisions
+    │   ├── cards.ts          # 15-card modifier registry & stat application helpers
+    │   ├── maps.ts           # 6 geometric arena layouts
+    │   ├── chaos.ts          # 6 Live Arena Chaos Event state machines
+    │   └── engine.ts         # createMatchState(), stepSimulation(state, inputs, dt)
+    ├── ai/
+    │   └── bot.ts            # Smart Bot AI (dodge raycast + 1-bounce bank shot solver)
+    ├── net/
+    │   └── transport.ts      # Transport interface + LocalTransport (Phase 2: PartyKitTransport)
+    ├── render/
+    │   ├── canvas.ts         # 1280x720 scaling, DPR cap, arena & HUD rendering
+    │   ├── cosmetics.ts      # Procedural painters for Skins, Trails, Kill FX, Parry FX
+    │   └── fx.ts             # Particle pool, hitstop, screen shake, floating damage text
+    ├── audio/
+    │   └── audioManager.ts   # Custom MP3 Web Audio loader, pitch scaling, silent fallback
+    ├── input/
+    │   └── controller.ts     # Desktop 1P, Local 2P, and conditional Mobile Dual-Stick input
+    ├── ui/
+    │   ├── screens.ts        # Title, Card Draft overlay, Post-Match, Shop modal
+    │   └── shopState.ts      # Shards economy, unlock/equip persistence
+    └── platform/
+        ├── crazygames.ts     # Defensive CrazyGames SDK v3 wrapper
+        └── store.ts          # Rewarded ad & future Xsolla IAP provider interface
+```
+
+---
+
+## 12. Phased Execution Plan (For the AI Agent)
+
+Build strictly one milestone at a time. After completing each milestone, run `npm run build` (and verify zero TypeScript errors) before moving to the next milestone.
+
+- **Milestone 1 — Core Deterministic Duel (`sim/` + `render/` + `audio/`):**
+  - Scaffold Vite + TS project with `base: './'`.
+  - Implement fixed-dt simulation, circle-segment ricochet physics, numeric HP bars, Overcharged bounces, Dash-Parry with hitstop, 1st-bounce aim preview line, and `src/audio/audioManager.ts` with silent missing-file fallback.
+  - Playable with **Local 2P** immediately to verify combat feel.
+- **Milestone 2 — 15-Card Loser Draft + 6 Maps + 6 Chaos Events:**
+  - Implement `cards.ts`, `maps.ts`, `chaos.ts`, and the 6-second Snap Draft UI.
+  - Enforce the 28-bullet cap and test stacking combinations (`MITOSIS` + `OVERCLOCK` + `PARRY MASTER`).
+- **Milestone 3 — Smart Bot AI & Polish:**
+  - Implement `src/ai/bot.ts` with bullet-ray dodging and bank-shot targeting.
+  - Wire 1-click **PLAY (vs BOT)** and **LOCAL 2P** buttons on the high-contrast title screen.
+- **Milestone 4 — Cosmetics Shop & Economy:**
+  - Build procedural Skin, Trail, Kill FX, and Parry FX painters + live preview canvas inside the Shop modal.
+  - Wire Shards rewards, win streaks, and persistence.
+- **Milestone 5 — CrazyGames SDK v3 & Mobile Readiness:**
+  - Integrate `src/platform/crazygames.ts` (init, lifecycle hooks, midgame/rewarded ads with audio mute/pause, cloud save, systemInfo-gated touch joysticks).
+  - Verify readability inside an `800 × 450` viewport and confirm `dist/` uses strictly relative paths.
+- **Milestone 6 (Phase 2 — Online Multiplayer):**
+  - Implement `PartyKitTransport` using the unchanged `src/sim/` engine on an authoritative PartyKit room, plus CrazyGames `inviteLink` room joins and 3-second Smart Bot backfill if no human opponent joins.
+
+Start now by confirming you understand the architecture constraints, then execute **Milestone 1** only.
