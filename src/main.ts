@@ -56,8 +56,9 @@ async function bootstrap(): Promise<void> {
     throw new Error('Missing #game-canvas element');
   }
 
+  await crazyGames.init();
   crazyGames.loadingStart();
-  await Promise.all([crazyGames.init(), ensureFontsLoaded()]);
+  await ensureFontsLoaded();
   shopState.setStorageAdapter(crazyGames.createCloudStorageAdapter());
 
   const renderer = new GameRenderer(canvas);

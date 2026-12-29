@@ -94,7 +94,7 @@ class CrazyGamesPlatform {
 
   public loadingStart(): void {
     const sdk = this.getSdk();
-    if (!sdk) return;
+    if (!sdk || !this.available) return;
     try {
       sdk.game.loadingStart();
     } catch {
@@ -104,7 +104,7 @@ class CrazyGamesPlatform {
 
   public loadingStop(): void {
     const sdk = this.getSdk();
-    if (!sdk) return;
+    if (!sdk || !this.available) return;
     try {
       sdk.game.loadingStop();
     } catch {

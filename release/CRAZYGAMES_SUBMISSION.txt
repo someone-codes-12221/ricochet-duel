@@ -1,0 +1,61 @@
+========================================================================
+RICOCHET DUEL — CRAZYGAMES STORE SUBMISSION COPY
+========================================================================
+
+GAME TITLE
+----------
+Ricochet Duel
+
+1-LINE TAGLINE (SHORT SUBTITLE)
+-------------------------------
+Bank bullets off arena walls for massive Overcharge damage—or Dash-Parry them right back in 1v1 duels!
+
+SHORT DESCRIPTION (MAX ~160 CHARS)
+----------------------------------
+Outsmart rivals in high-contrast 1v1 ricochet duels! Bank shots for 2x–2.4x damage, Dash-Parry incoming fire, draft 15 stackable modifiers, and play online with friends.
+
+FULL GAME DESCRIPTION
+---------------------
+Ricochet Duel is a fast-paced, high-contrast 1v1 arcade arena shooter where every wall is a weapon.
+
+Direct shots deal 25 DMG—but banking a bullet off a wall triggers OVERCHARGE (40 DMG, +20% speed) and 2+ bounces unleash SUPERCHARGE (60 DMG). Time a split-second Dash-Parry to reflect incoming shots back at 1.45x speed with +50% bonus damage and crisp hitstop!
+
+FEATURES:
+• 1v1 Online Quickplay & Play With Friends: Jump into instant 1v1 matchmaking (with seamless Smart Bot backfill if no opponent joins in 4.5s) or share a 6-character room code / CrazyGames Invite Link for private Best-of-5 duels with same-room rematches.
+• 6 Distinct Geometric Arenas: Battle across The Bunker, Prism Octagon (45° bank mirrors), The Gauntlet, Glass Ruins (destructible cover), Pinball Pit (radial bumpers), and Twin Fortress.
+• 15 Stackable Modifier Cards: Between rounds, the loser drafts 1 of 3 modifiers (Mitosis, Backfire, Scatter, Phantom Wall, Magnetic Arc, Parry Master, Phase Blink, and more) in a 6-second Snap Draft.
+• 24 Procedural Cosmetics: Earn Shards (◆) from matches, win streaks, and Arcade Bounties to unlock Shell Skins, Bullet Trails, Kill FX, and Parry FX—including 4 Mythic items.
+• Play Anywhere: Full desktop (Keyboard / Mouse + Local 2P) and mobile dual-stick touch controls.
+
+CONTROLS
+--------
+Desktop (1P Online / vs Bot):
+• Move: W A S D (or Arrow Keys)
+• Aim & Shoot: Hold Left Mouse Button (or F) to preview 1st bounce, release to fire
+• Dash / Parry: Spacebar (or Right Mouse Button / G)
+• Card Draft: Click card or press [1] [2] [3]
+
+Desktop (Local 2P):
+• Player 1: W A S D + F (Shoot) + G (Dash-Parry)
+• Player 2: Arrow Keys + K (Shoot) + L (Dash-Parry)
+
+Mobile / Touch:
+• Left Thumb: Virtual movement joystick
+• Right Thumb: Drag to aim 1st-bounce laser preview, release to fire (drag to center to cancel)
+• Dash / Parry Button: Tap right-side action button
+
+RECOMMENDED TAGS & CATEGORIES
+-----------------------------
+Primary Category: Action / Shooter
+Secondary Tags: Multiplayer, 1v1, Arcade, 2 Player, Fighting, Top-Down, Fast-Paced, Skill
+
+QA TESTER NOTES (FOR CRAZYGAMES REVIEW TEAM)
+--------------------------------------------
+• Multiplayer & Play With Friends:
+  - Uses Cloudflare Workers + PartyServer (`wss://ricochet-duel-server.galacticgamer12221.workers.dev`).
+  - Supports `SDK.game.getInviteParam('roomId')` (and `?roomId=` URL fallback), `SDK.game.isInstantMultiplayer`, `SDK.game.inviteLink({ roomId })`, `SDK.game.updateRoom`, `SDK.game.leftRoom`, and `SDK.game.addJoinRoomListener`.
+  - Quickplay automatically backfills a Smart Bot after 4.5s if no second human joins, so reviewers can always test full gameplay solo or with two tabs.
+• Ads & Progression:
+  - Midgame ads only trigger between completed matches (3-minute cooldown).
+  - Rewarded ads (`+100 Shards` and `1-Match Mythic Trial`) pause simulation + mute audio in `adStarted` and restore in `adFinished` / `adError`.
+  - No custom Fullscreen button is included; `document.visibilitychange` auto-mutes audio when switching tabs.

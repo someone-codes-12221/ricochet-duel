@@ -8,11 +8,14 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "dev:server": "npm --prefix server run dev",
-    "deploy:server": "npm --prefix server run deploy"
+    "deploy:server": "npm --prefix server run deploy",
+    "record-media": "node scripts/record-media.mjs"
   },
   "devDependencies": {
+    "playwright-core": "^1.66.1",
     "typescript": "^5.7.3",
-    "vite": "^6.0.11"
+    "vite": "^6.0.11",
+    "ws": "^8.23.4"
   },
   "dependencies": {
     "@fontsource/londrina-outline": "^6.0.0",
