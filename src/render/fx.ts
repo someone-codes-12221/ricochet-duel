@@ -1,4 +1,6 @@
 import type { Player, SimEvent } from '../sim/types';
+import type { EquippedLoadout } from '../ui/shopState';
+import { triggerKillFx, triggerParryFx } from './cosmetics';
 
 export interface Particle {
   active: boolean;
@@ -201,7 +203,11 @@ export class FxManager {
     });
   }
 
-  public handleSimEvents(events: SimEvent[], playerHps: [number, number]): void {
+  public handleSimEvents(
+    events: SimEvent[],
+    playerHps: [number, number],
+    loadouts?: [EquippedLoadout, EquippedLoadout],
+  ): void {
     for (const ev of events) {
       switch (ev.type) {
         case 'round_start': {
@@ -278,8 +284,7 @@ export class FxManager {
           this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
           this.invertFrames = 2;
           this.addShake(3.8, 0.12);
-          this.spawnRing(ev.x, ev.y, 76, '#FFFFFF', 0.25, 5);
-          this.spawnParticles(ev.x, ev.y, 18, '#FFFFFF', 180, 440, 3, 5.5, 0.28);
+          triggerParryFx(this, loadouts?.[ev.playerId].parryFx ?? 'parry_white', ev.x, ev.y);
           this.spawnPopup(ev.x, ev.y - 34, 'PARRY!', '#FFE600', 1.35, 0.85);
           break;
         }
@@ -305,9 +310,13 @@ export class FxManager {
           this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
           this.invertFrames = 2;
           this.addShake(5.0, 0.18);
-          this.spawnRing(ev.x, ev.y, 120, victimColor, 0.38, 6);
-          this.spawnParticles(ev.x, ev.y, 34, victimColor, 160, 520, 4, 7.5, 0.48);
-          this.spawnParticles(ev.x, ev.y, 16, '#FFFFFF', 120, 400, 3, 5.5, 0.4);
+          triggerKillFx(
+            this,
+            loadouts?.[ev.killerId].killFx ?? 'kill_shard',
+            ev.x,
+            ev.y,
+            victimColor,
+          );
           this.spawnPopup(ev.x, ev.y - 36, 'KO!', '#FFFFFF', 1.5, 1.0);
           break;
         }

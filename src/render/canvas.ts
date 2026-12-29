@@ -2,6 +2,8 @@ import { CARD_MAP, getCardStacks } from '../sim/cards';
 import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../sim/maps';
 import { computeAimPreview } from '../sim/physics';
 import type { Bullet, CardTag, GameState, Player } from '../sim/types';
+import type { EquippedLoadout } from '../ui/shopState';
+import { paintBulletTrail, paintPuckSkin } from './cosmetics';
 import { FONT_CARD, FONT_GAME, FONT_MENU, FONT_UI_BODY } from './fonts';
 import type { FxManager } from './fx';
 import { renderTouchOverlay, type TouchOverlayState } from './touchOverlay';
@@ -86,8 +88,10 @@ export class GameRenderer {
   public muteButtonRect: Rect = { x: 635, y: 16, w: 66, h: 48 };
   public touchToggleRect: Rect = { x: 709, y: 16, w: 78, h: 48 };
   public pauseButtonRect: Rect = { x: 795, y: 16, w: 72, h: 48 };
-  public rematchButtonRect: Rect = { x: 390, y: 425, w: 240, h: 64 };
-  public menuButtonRect: Rect = { x: 650, y: 425, w: 240, h: 64 };
+  public rematchButtonRect: Rect = { x: 260, y: 430, w: 230, h: 64 };
+  public shopButtonRect: Rect = { x: 525, y: 430, w: 230, h: 64 };
+  public menuButtonRect: Rect = { x: 790, y: 430, w: 230, h: 64 };
+  public freeAdButtonRect: Rect = { x: 470, y: 518, w: 340, h: 52 };
   public draftCardRects: Rect[] = [
     { x: 145, y: 245, w: 305, h: 310 },
     { x: 487, y: 245, w: 305, h: 310 },
@@ -185,6 +189,9 @@ export class GameRenderer {
       isBotMatch?: boolean;
       botToast?: { text: string; alpha: number } | null;
       showTouchOverlay?: boolean;
+      hideHud?: boolean;
+      loadouts?: [EquippedLoadout, EquippedLoadout];
+      payoutSummary?: string | null;
     } = {},
   ): void {
     const ctx = this.ctx;
@@ -200,7 +207,8 @@ export class GameRenderer {
       isPortrait,
     } = this.transform;
     const isBotMatch = Boolean(renderOpts.isBotMatch);
-    const showTouch = Boolean(renderOpts.showTouchOverlay ?? true) && state.phase === 'PLAYING';
+    const hideHud = Boolean(renderOpts.hideHud);
+    const showTouch = Boolean(renderOpts.showTouchOverlay ?? true) && state.phase === 'PLAYING' && !hideHud;
 
     ctx.imageSmoothingEnabled = true;
 
@@ -224,22 +232,26 @@ export class GameRenderer {
     ctx.clip();
 
     this.drawArenaFloor(ctx, state);
-    this.drawAimPreviews(ctx, state, aimingFlags);
+    if (!hideHud) {
+      this.drawAimPreviews(ctx, state, aimingFlags);
+    }
     this.drawWalls(ctx, state);
     this.drawBumpers(ctx, state);
     this.drawDecoys(ctx, state);
     this.drawDashAfterimages(ctx, fx);
-    this.drawBulletTrails(ctx, state, fx);
+    this.drawBulletTrails(ctx, state, fx, renderOpts.loadouts);
     this.drawBullets(ctx, state);
-    this.drawPlayers(ctx, state, fx);
+    this.drawPlayers(ctx, state, fx, renderOpts.loadouts);
     this.drawMuzzleFlashes(ctx, fx);
     this.drawFx(ctx, fx);
     this.drawSuddenDeathBorder(ctx, state, fx);
-    this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false, isBotMatch);
-    if (renderOpts.botToast) {
-      this.drawBotToast(ctx, renderOpts.botToast.text, renderOpts.botToast.alpha);
+    if (!hideHud) {
+      this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false, isBotMatch);
+      if (renderOpts.botToast) {
+        this.drawBotToast(ctx, renderOpts.botToast.text, renderOpts.botToast.alpha);
+      }
+      this.drawOverlayBanners(ctx, state, isBotMatch, renderOpts.payoutSummary ?? null);
     }
-    this.drawOverlayBanners(ctx, state, isBotMatch);
 
     if (fx.invertFrames > 0) {
       ctx.save();
@@ -560,6 +572,7 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     state: GameState,
     fx: FxManager,
+    loadouts?: [EquippedLoadout, EquippedLoadout],
   ): void {
     const activeIds = new Set<number>();
     for (const b of state.bullets) {
@@ -576,9 +589,7 @@ export class GameRenderer {
       }
 
       if (trail.length >= 2) {
-        ctx.save();
-        ctx.lineCap = 'round';
-        ctx.strokeStyle =
+        const baseColor =
           b.bounces >= 2
             ? PALETTE.superAmber
             : b.bounces === 1
@@ -586,15 +597,16 @@ export class GameRenderer {
               : b.ownerId === 0
                 ? PALETTE.p1
                 : PALETTE.p2;
-        ctx.lineWidth = b.bounces >= 2 ? b.radius * 1.6 : b.radius * 1.1;
-        ctx.globalAlpha = b.bounces >= 2 ? 0.6 : 0.4;
-        ctx.beginPath();
-        ctx.moveTo(trail[0].x, trail[0].y);
-        for (let i = 1; i < trail.length; i++) {
-          ctx.lineTo(trail[i].x, trail[i].y);
-        }
-        ctx.stroke();
-        ctx.restore();
+        const trailId = loadouts?.[b.ownerId].trail ?? 'trail_clean';
+        paintBulletTrail(
+          ctx,
+          trailId,
+          trail,
+          baseColor,
+          b.radius,
+          b.bounces >= 2,
+          fx.renderTime,
+        );
       }
     }
 
@@ -651,10 +663,11 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     state: GameState,
     fx: FxManager,
+    loadouts?: [EquippedLoadout, EquippedLoadout],
   ): void {
     for (const p of state.players) {
       if (!p.alive) continue;
-      this.drawPlayer(ctx, p, fx.drainHp[p.id], fx);
+      this.drawPlayer(ctx, p, fx.drainHp[p.id], fx, loadouts?.[p.id]);
     }
   }
 
@@ -663,6 +676,7 @@ export class GameRenderer {
     p: Player,
     drainHp: number,
     fx: FxManager,
+    loadout?: EquippedLoadout,
   ): void {
     const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
     const isParrying = p.parryTimer > 0;
@@ -717,24 +731,15 @@ export class GameRenderer {
     }
     ctx.scale(breath, breath);
 
-    // Outer puck body
-    ctx.fillStyle = isDashing ? PALETTE.white : color;
-    ctx.beginPath();
-    ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Counter-rotating inner geometric segmented ring
-    ctx.save();
-    ctx.rotate(fx.renderTime * (p.id === 0 ? 0.9 : -0.9));
-    ctx.strokeStyle = PALETTE.white;
-    ctx.lineWidth = 3;
-    for (let seg = 0; seg < 3; seg++) {
-      const a0 = seg * ((Math.PI * 2) / 3);
-      ctx.beginPath();
-      ctx.arc(0, 0, p.radius * 0.56, a0, a0 + 1.35);
-      ctx.stroke();
-    }
-    ctx.restore();
+    paintPuckSkin(
+      ctx,
+      loadout?.skin ?? 'skin_default',
+      p.radius,
+      color,
+      isDashing,
+      fx.renderTime,
+      p.id === 0 ? 1 : -1,
+    );
 
     ctx.restore(); // end body transform
 
@@ -1041,6 +1046,7 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     state: GameState,
     isBotMatch: boolean,
+    payoutSummary: string | null,
   ): void {
     if (state.phase === 'ROUND_OVER' && state.roundWinner !== null) {
       const winnerColor = state.roundWinner === 0 ? PALETTE.p1 : PALETTE.p2;
@@ -1083,7 +1089,7 @@ export class GameRenderer {
             : 'PLAYER 2 VICTORY!';
 
       ctx.save();
-      ctx.fillStyle = 'rgba(9, 10, 14, 0.86)';
+      ctx.fillStyle = 'rgba(9, 10, 14, 0.88)';
       ctx.fillRect(0, 80, LOGICAL_WIDTH, LOGICAL_HEIGHT - 80);
 
       ctx.font = `400 54px ${FONT_GAME}`;
@@ -1091,15 +1097,22 @@ export class GameRenderer {
       ctx.textBaseline = 'middle';
       ctx.strokeStyle = PALETTE.wallShadow;
       ctx.lineWidth = 5;
-      ctx.strokeText(label, LOGICAL_WIDTH / 2, 265);
+      ctx.strokeText(label, LOGICAL_WIDTH / 2, 225);
       ctx.fillStyle = winnerColor;
-      ctx.fillText(label, LOGICAL_WIDTH / 2, 265);
+      ctx.fillText(label, LOGICAL_WIDTH / 2, 225);
 
       ctx.font = `400 28px ${FONT_GAME}`;
       const scoreText = `FINAL SCORE: ${state.players[0].score} - ${state.players[1].score}  (${state.round} ROUNDS)`;
-      ctx.strokeText(scoreText, LOGICAL_WIDTH / 2, 340);
+      ctx.strokeText(scoreText, LOGICAL_WIDTH / 2, 295);
       ctx.fillStyle = PALETTE.white;
-      ctx.fillText(scoreText, LOGICAL_WIDTH / 2, 340);
+      ctx.fillText(scoreText, LOGICAL_WIDTH / 2, 295);
+
+      if (payoutSummary) {
+        ctx.font = `400 28px ${FONT_GAME}`;
+        ctx.strokeText(payoutSummary, LOGICAL_WIDTH / 2, 355);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fillText(payoutSummary, LOGICAL_WIDTH / 2, 355);
+      }
 
       // REMATCH button
       const r = this.rematchButtonRect;
@@ -1109,9 +1122,21 @@ export class GameRenderer {
       ctx.lineWidth = 3;
       ctx.strokeRect(r.x, r.y, r.w, r.h);
 
-      ctx.font = `400 32px ${FONT_MENU}`;
+      ctx.font = `400 30px ${FONT_MENU}`;
       ctx.fillStyle = PALETTE.bgOuter;
       ctx.fillText('REMATCH [R]', r.x + r.w / 2, r.y + r.h / 2);
+
+      // SHOP button
+      const sb = this.shopButtonRect;
+      ctx.fillStyle = '#151924';
+      ctx.fillRect(sb.x, sb.y, sb.w, sb.h);
+      ctx.strokeStyle = PALETTE.amber;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(sb.x, sb.y, sb.w, sb.h);
+
+      ctx.font = `400 30px ${FONT_MENU}`;
+      ctx.fillStyle = PALETTE.amber;
+      ctx.fillText('SHOP', sb.x + sb.w / 2, sb.y + sb.h / 2);
 
       // MAIN MENU button
       const mb = this.menuButtonRect;
@@ -1121,9 +1146,22 @@ export class GameRenderer {
       ctx.lineWidth = 3;
       ctx.strokeRect(mb.x, mb.y, mb.w, mb.h);
 
-      ctx.font = `400 32px ${FONT_MENU}`;
+      ctx.font = `400 30px ${FONT_MENU}`;
       ctx.fillStyle = PALETTE.white;
       ctx.fillText('MAIN MENU', mb.x + mb.w / 2, mb.y + mb.h / 2);
+
+      // FREE +100 ◆ (AD) button
+      const ad = this.freeAdButtonRect;
+      ctx.fillStyle = '#18241C';
+      ctx.fillRect(ad.x, ad.y, ad.w, ad.h);
+      ctx.strokeStyle = PALETTE.green;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(ad.x, ad.y, ad.w, ad.h);
+
+      ctx.font = `400 26px ${FONT_MENU}`;
+      ctx.fillStyle = PALETTE.green;
+      ctx.fillText('FREE +100 ◆ (WATCH AD)', ad.x + ad.w / 2, ad.y + ad.h / 2);
+
       ctx.restore();
     }
   }

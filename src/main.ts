@@ -1,13 +1,21 @@
 import { type BotTier, SmartBot } from './ai/bot';
 import { audioManager } from './audio/audioManager';
 import { InputController } from './input/controller';
+import { LocalMockPurchaseProvider } from './platform/store';
 import { GameRenderer } from './render/canvas';
+import { getBotCosmeticLoadout } from './render/cosmetics';
 import { ensureFontsLoaded } from './render/fonts';
 import { FxManager } from './render/fx';
 import { CARD_MAP } from './sim/cards';
 import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './sim/engine';
 import type { GameState, SimEvent } from './sim/types';
-import { type GameMode, PauseScreen, TitleScreen } from './ui/screens';
+import { type GameMode, PauseScreen, ShopModal, TitleScreen } from './ui/screens';
+import {
+  COSMETIC_MAP,
+  type EquippedLoadout,
+  type MatchPayout,
+  shopState,
+} from './ui/shopState';
 
 function pointInRect(
   x: number,
@@ -16,6 +24,13 @@ function pointInRect(
 ): boolean {
   return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
 }
+
+const DEFAULT_LOADOUT: EquippedLoadout = {
+  skin: 'skin_default',
+  trail: 'trail_clean',
+  killFx: 'kill_shard',
+  parryFx: 'parry_white',
+};
 
 function bootstrap(): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement | null;
@@ -27,14 +42,40 @@ function bootstrap(): void {
 
   const renderer = new GameRenderer(canvas);
   const fx = new FxManager();
+  const attractFx = new FxManager();
+  const store = new LocalMockPurchaseProvider(shopState);
+
   let state: GameState = createMatchState(Date.now() | 0);
+  let attractState: GameState = createMatchState((Date.now() ^ 0x55aa55aa) | 0);
+
   let currentMode: GameMode = 'bot';
   const bot = new SmartBot('SHARP', (Date.now() ^ 0x9e3779b9) | 0);
+  let botLoadout: EquippedLoadout = getBotCosmeticLoadout('SHARP', Date.now() | 0);
+
+  const attractBot0 = new SmartBot('SHARP', 10101);
+  const attractBot1 = new SmartBot('SHARP', 20202);
+  const attractLoadouts: [EquippedLoadout, EquippedLoadout] = [
+    getBotCosmeticLoadout('TRICKSHOT', 111),
+    getBotCosmeticLoadout('TRICKSHOT', 222),
+  ];
 
   let botToastText = '';
   let botToastTimer = 0;
 
-  const dispatchAudioForEvents = (events: SimEvent[]): void => {
+  let lastPayout: MatchPayout | null = null;
+  let animatedPayoutShards = 0;
+  let adBonusClaimedThisMatch = false;
+
+  const getActiveLoadouts = (): [EquippedLoadout, EquippedLoadout] => {
+    const p1Loadout = shopState.getEquipped();
+    const p2Loadout = currentMode === 'bot' ? botLoadout : DEFAULT_LOADOUT;
+    return [p1Loadout, p2Loadout];
+  };
+
+  const dispatchAudioAndBounties = (
+    events: SimEvent[],
+    loadouts: [EquippedLoadout, EquippedLoadout],
+  ): void => {
     for (const ev of events) {
       switch (ev.type) {
         case 'shoot':
@@ -52,15 +93,24 @@ function bootstrap(): void {
           } else {
             void audioManager.playSfx('hit');
           }
+          if (ev.attackerId === 0 && !ev.selfDamage && ev.bounces >= 1) {
+            shopState.recordBountyProgress('overcharged_hits', 1);
+          }
           break;
         case 'dash':
           void audioManager.playSfx('dash');
           break;
-        case 'parry':
-          void audioManager.playSfx('parry');
+        case 'parry': {
+          const parrySfx = COSMETIC_MAP[loadouts[ev.playerId].parryFx].sfxOverride;
+          void audioManager.playSfxOverride(parrySfx, 'parry');
+          if (ev.playerId === 0) {
+            shopState.recordBountyProgress('parries', 1);
+          }
           break;
+        }
         case 'pillar_break':
           void audioManager.playSfx('pillar_break');
+          shopState.recordBountyProgress('pillars_broken', 1);
           break;
         case 'card_pick':
           void audioManager.playSfx('card_pick');
@@ -72,11 +122,23 @@ function bootstrap(): void {
         case 'round_start':
           bot.resetForRound();
           break;
-        case 'ko':
-          void audioManager.playSfx('ko');
+        case 'round_end':
+          if (ev.winnerId === 0) {
+            shopState.recordBountyProgress('rounds_won', 1);
+          }
           break;
+        case 'ko': {
+          const killSfx = COSMETIC_MAP[loadouts[ev.killerId].killFx].sfxOverride;
+          void audioManager.playSfxOverride(killSfx, 'ko');
+          break;
+        }
         case 'match_end':
           void audioManager.playSfx('victory');
+          if (ev.winnerId === 0) {
+            shopState.recordBountyProgress('matches_won', 1);
+          }
+          lastPayout = shopState.recordMatchResult(ev.winnerId === 0);
+          animatedPayoutShards = 0;
           break;
         default:
           break;
@@ -88,14 +150,25 @@ function bootstrap(): void {
     currentMode = mode;
     bot.setTier(tier);
     bot.resetForRound();
+    botLoadout = getBotCosmeticLoadout(tier, (Date.now() ^ state.tick) | 0);
     botToastText = '';
     botToastTimer = 0;
+    lastPayout = null;
+    animatedPayoutShards = 0;
+    adBonusClaimedThisMatch = false;
+
     state = createMatchState((Date.now() ^ state.tick) | 0);
     fx.resetForRound(state.players[0].hp, state.players[1].hp);
     input.resetAimDefaults();
     void audioManager.playSfx('ui_click');
     void audioManager.playBgm('duel');
   };
+
+  const shopModal = new ShopModal(shopState, store, () => {
+    if (titleScreen.isVisible()) {
+      titleScreen.refreshData();
+    }
+  });
 
   const pauseScreen = new PauseScreen({
     onResume: () => {
@@ -111,7 +184,7 @@ function bootstrap(): void {
     },
   });
 
-  const titleScreen = new TitleScreen({
+  const titleScreen = new TitleScreen(shopState, store, {
     onStartMatch: (mode, tier) => {
       pauseScreen.hide();
       startMatch(mode, tier);
@@ -120,11 +193,14 @@ function bootstrap(): void {
       bot.setTier(tier);
       void audioManager.playSfx('ui_click');
     },
+    onOpenShop: () => {
+      shopModal.show();
+    },
   });
 
   const input = new InputController(canvas, renderer, {
     onCanvasClick: (lx, ly) => {
-      if (titleScreen.isVisible() || pauseScreen.isVisible()) {
+      if (titleScreen.isVisible() || pauseScreen.isVisible() || shopModal.isVisible()) {
         return true;
       }
       if (pointInRect(lx, ly, renderer.muteButtonRect)) {
@@ -143,7 +219,6 @@ function bootstrap(): void {
         return true;
       }
       if (state.phase === 'DRAFT') {
-        // Human can pick if it's P1's draft or Local 2P
         if (currentMode === 'local2p' || state.draftPlayerId === 0) {
           for (let i = 0; i < state.draftChoices.length && i < renderer.draftCardRects.length; i++) {
             if (pointInRect(lx, ly, renderer.draftCardRects[i])) {
@@ -158,30 +233,56 @@ function bootstrap(): void {
           startMatch(currentMode, bot.getTier());
           return true;
         }
+        if (pointInRect(lx, ly, renderer.shopButtonRect)) {
+          void audioManager.playSfx('ui_click');
+          shopModal.show();
+          return true;
+        }
         if (pointInRect(lx, ly, renderer.menuButtonRect)) {
           void audioManager.playSfx('ui_click');
           void audioManager.playBgm('menu');
           titleScreen.show();
           return true;
         }
+        if (!adBonusClaimedThisMatch && pointInRect(lx, ly, renderer.freeAdButtonRect)) {
+          adBonusClaimedThisMatch = true;
+          store.requestRewardedAd('shards_100', () => {
+            void audioManager.playSfx('shop_buy');
+          });
+          return true;
+        }
       }
       return false;
     },
     onRematchKey: () => {
-      if (!titleScreen.isVisible() && !pauseScreen.isVisible() && state.phase === 'MATCH_OVER') {
+      if (
+        !titleScreen.isVisible() &&
+        !pauseScreen.isVisible() &&
+        !shopModal.isVisible() &&
+        state.phase === 'MATCH_OVER'
+      ) {
         startMatch(currentMode, bot.getTier());
       }
     },
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape' && !titleScreen.isVisible() && state.phase !== 'MATCH_OVER') {
-      if (pauseScreen.isVisible()) {
-        pauseScreen.hide();
-      } else {
-        pauseScreen.show();
+    if (e.code === 'Escape') {
+      if (shopModal.isVisible()) {
+        shopModal.hide();
+        void audioManager.playSfx('ui_click');
+        return;
       }
-      void audioManager.playSfx('ui_click');
+      if (!titleScreen.isVisible() && state.phase !== 'MATCH_OVER') {
+        if (pauseScreen.isVisible()) pauseScreen.hide();
+        else pauseScreen.show();
+        void audioManager.playSfx('ui_click');
+      }
+    }
+    // Dev shortcut: Shift+D grants +500 Shards for fast cosmetic testing
+    if (e.shiftKey && e.code === 'KeyD') {
+      shopState.addShards(500);
+      void audioManager.playSfx('shop_buy');
     }
   });
 
@@ -190,6 +291,7 @@ function bootstrap(): void {
 
   let lastTime = performance.now();
   let accumulator = 0;
+  let attractAccumulator = 0;
 
   const frame = (now: number): void => {
     const rawDt = Math.min(MAX_ACCUMULATOR, Math.max(0, (now - lastTime) / 1000));
@@ -199,7 +301,46 @@ function bootstrap(): void {
       botToastTimer = Math.max(0, botToastTimer - rawDt);
     }
 
-    const activePlay = !titleScreen.isVisible() && !pauseScreen.isVisible();
+    if (lastPayout && animatedPayoutShards < lastPayout.totalShards) {
+      animatedPayoutShards = Math.min(
+        lastPayout.totalShards,
+        animatedPayoutShards + Math.max(1, Math.ceil(lastPayout.totalShards * rawDt * 2.2)),
+      );
+    }
+
+    if (titleScreen.isVisible()) {
+      // Live muted Bot vs Bot attract mode behind Title Screen
+      attractAccumulator += rawDt;
+      while (attractAccumulator >= FIXED_DT) {
+        if (attractState.phase === 'MATCH_OVER') {
+          attractState = createMatchState((Date.now() ^ attractState.tick) | 0);
+          attractFx.resetForRound(attractState.players[0].hp, attractState.players[1].hp);
+          attractBot0.resetForRound();
+          attractBot1.resetForRound();
+        }
+        const i0 = attractBot0.decideInput(attractState, 0, FIXED_DT);
+        const i1 = attractBot1.decideInput(attractState, 1, FIXED_DT);
+        stepSimulation(attractState, [i0, i1], FIXED_DT);
+        if (attractState.events.length > 0) {
+          attractFx.handleSimEvents(
+            attractState.events,
+            [attractState.players[0].hp, attractState.players[1].hp],
+            attractLoadouts,
+          );
+        }
+        attractAccumulator -= FIXED_DT;
+      }
+      attractFx.update(rawDt, attractState.players);
+      renderer.render(attractState, attractFx, audioManager.isMuted(), undefined, [false, false], {
+        hideHud: true,
+        loadouts: attractLoadouts,
+      });
+      requestAnimationFrame(frame);
+      return;
+    }
+
+    const activePlay = !pauseScreen.isVisible() && !shopModal.isVisible();
+    const loadouts = getActiveLoadouts();
 
     if (activePlay) {
       if (fx.hitstopTimer > 0) {
@@ -217,13 +358,21 @@ function bootstrap(): void {
 
           if (state.events.length > 0) {
             const hps: [number, number] = [state.players[0].hp, state.players[1].hp];
-            fx.handleSimEvents(state.events, hps);
-            dispatchAudioForEvents(state.events);
+            fx.handleSimEvents(state.events, hps, loadouts);
+            dispatchAudioAndBounties(state.events, loadouts);
           }
 
           accumulator -= FIXED_DT;
         }
       }
+    }
+
+    let payoutSummary: string | null = null;
+    if (lastPayout) {
+      const streakStr =
+        lastPayout.streakBonus > 0 ? ` (+${lastPayout.streakBonus} STREAK)` : '';
+      const adStr = adBonusClaimedThisMatch ? ' +100 AD' : '';
+      payoutSummary = `EARNED +${animatedPayoutShards} ◆${streakStr}${adStr}  ·  BALANCE: ${shopState.getShards()} ◆`;
     }
 
     fx.update(rawDt, state.players);
@@ -240,6 +389,8 @@ function bootstrap(): void {
             ? { text: botToastText, alpha: Math.min(1, botToastTimer / 0.5) }
             : null,
         showTouchOverlay: activePlay,
+        loadouts,
+        payoutSummary,
       },
     );
 

@@ -256,6 +256,36 @@ class AudioManager {
     void this.playSfx('bounce', { pitch: BOUNCE_PITCH_SCALE[idx] });
   }
 
+  public async playSfxOverride(
+    sfxOverride: string | undefined,
+    fallbackId: SfxId,
+    opts: PlaySfxOptions = {},
+  ): Promise<void> {
+    if (!sfxOverride) {
+      return this.playSfx(fallbackId, opts);
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain || !this.unlocked || this.muted || this.pausedBySystem) {
+      return;
+    }
+    const cleanName = sfxOverride.endsWith('.mp3') ? sfxOverride : `${sfxOverride}.mp3`;
+    const buffer = await this.loadBuffer(`./audio/sfx/${cleanName}`);
+    if (!buffer) {
+      return this.playSfx(fallbackId, opts);
+    }
+    try {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      if (opts.pitch !== undefined) {
+        source.playbackRate.value = Math.max(0.25, Math.min(4.0, opts.pitch));
+      }
+      source.connect(this.sfxGain);
+      source.start(0);
+    } catch {
+      // Never throw
+    }
+  }
+
   public async playBgm(id: BgmId): Promise<void> {
     this.desiredBgmId = id;
     const ctx = this.ensureContext();

@@ -195,12 +195,13 @@ All cosmetics are **100% visual/audio only** (zero stat advantages) and rendered
 - **Currency:** **Shards** (`◆`)
   - Match Completion: `+25 ◆` (Loss) / `+60 ◆` (Win)
   - Streak Bonus: `+15 ◆` per consecutive win (capped at `+60 ◆`)
+  - **Arcade Bounties (3 Rotating Challenges):** Tracks 3 active goals (e.g., *Land 3 Overcharged Shots (+40 ◆)*, *Parry 2 Incoming Bullets (+50 ◆)*, *Win 2 Matches (+60 ◆)*, *Win 4 Rounds (+40 ◆)*, *Shatter 4 Destructible Blocks (+35 ◆)*) and auto-refreshes once all 3 are claimed.
   - Rewarded Video Ad Button in Shop / Post-Match: `+100 ◆` ("Watch Ad for +100 Shards") OR **"Free 1-Match Mythic Trial"**
-- **4 Cosmetic Categories (v1 Catalog):**
-  1. **Shell Skins (6):** `DEFAULT RING`, `HEX CORE`, `CRACKED CERAMIC`, `RETRO PIXEL`, `TARGET RETICLE`, `GOLD CROWN`
-  2. **Bullet Trails (5):** `CLEAN LINE`, `DASHED INK`, `SPARK STREAM`, `PRISM RIBBON`, `LIGHTNING ARC`
-  3. **Kill FX (5):** `SHARD BURST`, `GLASS SHATTER`, `INK STAMP`, `MONOCHROME FLASH`, `SHOCKWAVE NOVA`
-  4. **Parry FX (4):** `WHITE RING`, `COMIC CLASH`, `DIAMOND FLARE`, `CROSS SLASH`
+- **4 Cosmetic Categories (20 Procedural Items — Exact Prices):**
+  1. **Shell Skins (6):** `DEFAULT RING` (Free), `HEX CORE` (`100 ◆`), `CRACKED CERAMIC` (`180 ◆`), `RETRO PIXEL` (`220 ◆`), `TARGET RETICLE` (`300 ◆`), `GOLD CROWN` (`450 ◆`)
+  2. **Bullet Trails (5):** `CLEAN LINE` (Free), `DASHED INK` (`120 ◆`), `SPARK STREAM` (`200 ◆`), `PRISM RIBBON` (`320 ◆`), `LIGHTNING ARC` (`450 ◆`)
+  3. **Kill FX (5):** `SHARD BURST` (Free), `GLASS SHATTER` (`150 ◆`), `INK STAMP` (`240 ◆`), `MONOCHROME FLASH` (`350 ◆`), `SHOCKWAVE NOVA` (`500 ◆`)
+  4. **Parry FX (4):** `WHITE RING` (Free), `COMIC CLASH` (`160 ◆`), `DIAMOND FLARE` (`280 ◆`), `CROSS SLASH` (`420 ◆`)
 - **Future IAP Hook:** Define a clean `PurchaseProvider` interface in `src/platform/store.ts` supporting `shards`, `rewarded_ad`, and stubbed `xsolla_iap` SKUs so CrazyGames Full Launch Xsolla IAP plugs in later with zero UI rewrite.
 
 ---
