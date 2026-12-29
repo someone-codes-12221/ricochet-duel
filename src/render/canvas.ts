@@ -32,6 +32,9 @@ export interface ViewportTransform {
   scale: number;
   offsetX: number;
   offsetY: number;
+  backingScale: number;
+  backingOffsetX: number;
+  backingOffsetY: number;
   dpr: number;
   cssW: number;
   cssH: number;
@@ -48,6 +51,9 @@ export class GameRenderer {
     scale: 1,
     offsetX: 0,
     offsetY: 0,
+    backingScale: 1,
+    backingOffsetX: 0,
+    backingOffsetY: 0,
     dpr: 1,
     cssW: 1280,
     cssH: 720,
@@ -95,40 +101,37 @@ export class GameRenderer {
   }
 
   public resize(): void {
-    const isMobile = window.matchMedia('(pointer: coarse)').matches;
-    const maxDpr = isMobile ? 1 : 2;
-    const dpr = Math.min(maxDpr, window.devicePixelRatio || 1);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    const cssW = Math.max(1, window.innerWidth);
-    const cssH = Math.max(1, window.innerHeight);
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(1, rect.width > 0 ? rect.width : window.innerWidth);
+    const cssH = Math.max(1, rect.height > 0 ? rect.height : window.innerHeight);
     const safeArea = this.readSafeAreaInsets();
     const isPortrait = cssH > cssW;
 
-    this.canvas.width = Math.max(1, Math.floor(cssW * dpr));
-    this.canvas.height = Math.max(1, Math.floor(cssH * dpr));
-    this.canvas.style.width = `${cssW}px`;
-    this.canvas.style.height = `${cssH}px`;
+    this.canvas.width = Math.max(1, Math.round(cssW * dpr));
+    this.canvas.height = Math.max(1, Math.round(cssH * dpr));
 
-    const availW = Math.max(1, cssW - safeArea.left - safeArea.right);
-    const availH = Math.max(1, cssH - safeArea.top - safeArea.bottom);
+    const availBufW = Math.max(1, this.canvas.width - (safeArea.left + safeArea.right) * dpr);
+    const availBufH = Math.max(1, this.canvas.height - (safeArea.top + safeArea.bottom) * dpr);
 
-    const scaleX = availW / LOGICAL_WIDTH;
-    const scaleY = availH / LOGICAL_HEIGHT;
-    const scale = Math.min(scaleX, scaleY);
+    const backingScale = Math.min(availBufW / LOGICAL_WIDTH, availBufH / LOGICAL_HEIGHT);
+    const renderedBufW = LOGICAL_WIDTH * backingScale;
+    const renderedBufH = LOGICAL_HEIGHT * backingScale;
 
-    const renderedW = LOGICAL_WIDTH * scale;
-    const renderedH = LOGICAL_HEIGHT * scale;
-
-    const offsetX = safeArea.left + (availW - renderedW) / 2;
+    const backingOffsetX = safeArea.left * dpr + (availBufW - renderedBufW) / 2;
     // In portrait mode, anchor arena toward top-upper third so bottom space stays open for dual-stick controls
-    const offsetY = isPortrait
-      ? safeArea.top + Math.min(28, Math.max(0, (availH - renderedH) * 0.14))
-      : safeArea.top + (availH - renderedH) / 2;
+    const backingOffsetY = isPortrait
+      ? safeArea.top * dpr + Math.min(28 * dpr, Math.max(0, (availBufH - renderedBufH) * 0.14))
+      : safeArea.top * dpr + (availBufH - renderedBufH) / 2;
 
     this.transform = {
-      scale,
-      offsetX,
-      offsetY,
+      scale: backingScale / dpr,
+      offsetX: backingOffsetX / dpr,
+      offsetY: backingOffsetY / dpr,
+      backingScale,
+      backingOffsetX,
+      backingOffsetY,
       dpr,
       cssW,
       cssH,
@@ -139,8 +142,10 @@ export class GameRenderer {
 
   public clientToLogical(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
-    const x = (clientX - rect.left - this.transform.offsetX) / this.transform.scale;
-    const y = (clientY - rect.top - this.transform.offsetY) / this.transform.scale;
+    const bufX = (clientX - rect.left) * this.transform.dpr;
+    const bufY = (clientY - rect.top) * this.transform.dpr;
+    const x = (bufX - this.transform.backingOffsetX) / this.transform.backingScale;
+    const y = (bufY - this.transform.backingOffsetY) / this.transform.backingScale;
     return { x, y };
   }
 
@@ -151,22 +156,34 @@ export class GameRenderer {
     touchState?: TouchOverlayState,
   ): void {
     const ctx = this.ctx;
-    const { dpr, scale, offsetX, offsetY, cssW, cssH, isPortrait } = this.transform;
+    const {
+      dpr,
+      scale,
+      offsetY,
+      backingScale,
+      backingOffsetX,
+      backingOffsetY,
+      cssW,
+      cssH,
+      isPortrait,
+    } = this.transform;
+
+    ctx.imageSmoothingEnabled = true;
 
     // Clear full backing canvas
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = PALETTE.bgOuter;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
-    // Apply logical 1280x720 transform + screen shake
+    // Apply uniform logical 1280x720 -> backing buffer transform + screen shake
     const shake = fx.getShakeOffset();
     ctx.setTransform(
-      dpr * scale,
+      backingScale,
       0,
       0,
-      dpr * scale,
-      dpr * (offsetX + shake.x * scale),
-      dpr * (offsetY + shake.y * scale),
+      backingScale,
+      backingOffsetX + shake.x * backingScale,
+      backingOffsetY + shake.y * backingScale,
     );
 
     // Clip to logical 1280x720

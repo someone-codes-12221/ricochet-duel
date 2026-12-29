@@ -21,6 +21,7 @@ export class InputController {
   private p1MouseAimActive = false;
 
   private p1LastAimAngle = 0;
+  private lastValidAimAngle = 0;
   private p2LastAimAngle = Math.PI;
 
   private touchUiEnabled: boolean;
@@ -28,6 +29,7 @@ export class InputController {
   private rightPointerId: number | null = null;
   private dashPointerId: number | null = null;
   private pendingTouchFire = false;
+  private pendingTouchAimAngle: number | null = null;
 
   private leftStick = {
     active: false,
@@ -186,7 +188,8 @@ export class InputController {
         const dist = Math.hypot(dx, dy);
         this.rightStick.cancelled = dist < this.rightStick.maxRadius * RIGHT_CANCEL_FRAC;
         if (!this.rightStick.cancelled) {
-          this.p1LastAimAngle = Math.atan2(dy, dx);
+          this.lastValidAimAngle = Math.atan2(dy, dx);
+          this.p1LastAimAngle = this.lastValidAimAngle;
         }
         return;
       }
@@ -206,6 +209,7 @@ export class InputController {
       } else if (e.pointerId === this.rightPointerId) {
         if (!isCancel && !this.rightStick.cancelled) {
           this.pendingTouchFire = true;
+          this.pendingTouchAimAngle = this.lastValidAimAngle;
         }
         this.rightPointerId = null;
         this.rightStick.active = false;
@@ -235,6 +239,7 @@ export class InputController {
     this.leftStick.active = false;
     this.rightStick.active = false;
     this.pendingTouchFire = false;
+    this.pendingTouchAimAngle = null;
   }
 
   private getDashButtonPosition(): { x: number; y: number; radius: number } {
@@ -278,7 +283,10 @@ export class InputController {
 
   public resetAimDefaults(): void {
     this.p1LastAimAngle = 0;
+    this.lastValidAimAngle = 0;
     this.p2LastAimAngle = Math.PI;
+    this.pendingTouchFire = false;
+    this.pendingTouchAimAngle = null;
   }
 
   public sampleInputs(state: GameState): [PlayerInput, PlayerInput] {
@@ -295,27 +303,35 @@ export class InputController {
         const scaled = (norm - LEFT_DEADZONE) / (1 - LEFT_DEADZONE);
         p1MoveX = (dx / dist) * scaled;
         p1MoveY = (dy / dist) * scaled;
-        if (!this.rightStick.active) {
-          this.p1LastAimAngle = Math.atan2(dy, dx);
-        }
       } else {
         p1MoveX = 0;
         p1MoveY = 0;
       }
-    } else if (!this.touchUiEnabled && this.p1MouseAimActive) {
-      const p1 = state.players[0];
-      this.p1LastAimAngle = Math.atan2(this.pointerY - p1.y, this.pointerX - p1.x);
-    } else if (p1MoveX !== 0 || p1MoveY !== 0) {
-      this.p1LastAimAngle = Math.atan2(p1MoveY, p1MoveX);
+    }
+
+    // Decoupled aim: touch mode uses right-stick / latched aimAngle ONLY;
+    // desktop mouse mode uses cursor aim ONLY; keyboard-only 2P uses movement direction.
+    if (!this.touchUiEnabled) {
+      if (this.p1MouseAimActive) {
+        const p1 = state.players[0];
+        this.p1LastAimAngle = Math.atan2(this.pointerY - p1.y, this.pointerX - p1.x);
+      } else if (p1MoveX !== 0 || p1MoveY !== 0) {
+        this.p1LastAimAngle = Math.atan2(p1MoveY, p1MoveX);
+      }
     }
 
     const touchFire = this.pendingTouchFire;
+    const p1AimAngle =
+      touchFire && this.pendingTouchAimAngle !== null
+        ? this.pendingTouchAimAngle
+        : this.p1LastAimAngle;
     this.pendingTouchFire = false;
+    this.pendingTouchAimAngle = null;
 
     const p1Input: PlayerInput = {
       moveX: p1MoveX,
       moveY: p1MoveY,
-      aimAngle: this.p1LastAimAngle,
+      aimAngle: p1AimAngle,
       fire: this.keys.has('KeyF') || (!this.touchUiEnabled && this.mouseLeftDown) || touchFire,
       dash:
         this.keys.has('KeyG') ||
