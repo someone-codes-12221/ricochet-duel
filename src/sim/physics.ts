@@ -7,6 +7,7 @@ export interface RayHit {
   nx: number;
   ny: number;
   wallId: string | null;
+  isOuterBoundary: boolean;
 }
 
 interface Segment {
@@ -140,6 +141,7 @@ function intersectCircleSegment(
     nx: seg.nx,
     ny: seg.ny,
     wallId: seg.wallId,
+    isOuterBoundary: false,
   };
 }
 
@@ -180,7 +182,7 @@ function intersectCirclePoint(
 
   if (dx * nx + dy * ny >= 0) return null;
 
-  return { t, x: hx, y: hy, nx, ny, wallId };
+  return { t, x: hx, y: hy, nx, ny, wallId, isOuterBoundary: false };
 }
 
 export function castCircleWalls(
@@ -207,6 +209,15 @@ export function castCircleWalls(
     const hit = intersectCirclePoint(px, py, dx, dy, radius, corner.x, corner.y, corner.wallId);
     if (hit && (!best || hit.t < best.t)) {
       best = hit;
+    }
+  }
+
+  if (best && best.wallId) {
+    if (best.wallId.startsWith('bound_')) {
+      best.isOuterBoundary = true;
+    } else {
+      const wall = walls.find((w) => w.id === best!.wallId);
+      best.isOuterBoundary = Boolean(wall?.isOuterBoundary);
     }
   }
 
@@ -429,4 +440,43 @@ export function computeAimPreview(
     hasBounce: true,
     p3,
   };
+}
+
+/**
+ * Hard safety fallback: guarantees a bullet can never tunnel outside arena bounds.
+ */
+export function clampAndReflectBounds(
+  b: { x: number; y: number; vx: number; vy: number; radius: number },
+  bounds: ArenaBounds,
+): { bounced: boolean; nx: number; ny: number } {
+  let bounced = false;
+  let nx = 0;
+  let ny = 0;
+  const r = b.radius;
+
+  if (b.x - r < bounds.minX) {
+    b.x = bounds.minX + r + 0.5;
+    if (b.vx < 0) b.vx = -b.vx;
+    bounced = true;
+    nx = 1;
+  } else if (b.x + r > bounds.maxX) {
+    b.x = bounds.maxX - r - 0.5;
+    if (b.vx > 0) b.vx = -b.vx;
+    bounced = true;
+    nx = -1;
+  }
+
+  if (b.y - r < bounds.minY) {
+    b.y = bounds.minY + r + 0.5;
+    if (b.vy < 0) b.vy = -b.vy;
+    bounced = true;
+    ny = 1;
+  } else if (b.y + r > bounds.maxY) {
+    b.y = bounds.maxY - r - 0.5;
+    if (b.vy > 0) b.vy = -b.vy;
+    bounced = true;
+    ny = -1;
+  }
+
+  return { bounced, nx, ny };
 }

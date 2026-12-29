@@ -44,6 +44,7 @@ function makeCornerWedges(prefix: string, size: number): Wall[] {
       y: minY,
       w: size,
       h: size,
+      isOuterBoundary: true,
       polygon: [
         { x: minX, y: minY },
         { x: minX + size, y: minY },
@@ -56,6 +57,7 @@ function makeCornerWedges(prefix: string, size: number): Wall[] {
       y: minY,
       w: size,
       h: size,
+      isOuterBoundary: true,
       polygon: [
         { x: maxX - size, y: minY },
         { x: maxX, y: minY },
@@ -68,6 +70,7 @@ function makeCornerWedges(prefix: string, size: number): Wall[] {
       y: maxY - size,
       w: size,
       h: size,
+      isOuterBoundary: true,
       polygon: [
         { x: minX, y: maxY - size },
         { x: minX + size, y: maxY },
@@ -80,6 +83,7 @@ function makeCornerWedges(prefix: string, size: number): Wall[] {
       y: maxY - size,
       w: size,
       h: size,
+      isOuterBoundary: true,
       polygon: [
         { x: maxX, y: maxY - size },
         { x: maxX, y: maxY },

@@ -74,7 +74,7 @@ Implement all 15 cards as data-driven modifier objects in `src/sim/cards.ts`. Ev
 | # | Card Name | Tag | Exact Mechanical Effect | Max Stacks |
 |---|---|---|---|---|
 | 1 | **MITOSIS** | OFFENSE | Bullet splits into 2 shots (±18°) on its 1st bounce (70% dmg each) | 2 |
-| 2 | **BACKFIRE** | OFFENSE | Fires a second bullet simultaneously directly behind you | 2 |
+| 2 | **BACKFIRE** | OFFENSE | Fires a second bullet simultaneously directly behind you (deals 25% self-damage on bounce 1+) | 2 |
 | 3 | **SCATTER** | OFFENSE | +2 bullets per shot in a tight fan (±12°), -25% dmg per bullet | 2 |
 | 4 | **HEAVY SLUG** | OFFENSE | +15 base DMG, +35% bullet radius, +25% reload time | 3 |
 | 5 | **OVERCLOCK** | PHYSICS | Every wall bounce adds +25% speed and +10 bonus DMG | 3 |

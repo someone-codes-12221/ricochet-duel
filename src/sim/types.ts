@@ -25,6 +25,8 @@ export interface Wall {
   h: number;
   /** Optional convex polygon vertices for angled walls / diamonds */
   polygon?: Vec2[];
+  /** Outer arena boundary or corner wedge that PHANTOM WALL cannot pass through */
+  isOuterBoundary?: boolean;
   destructible?: boolean;
   hp?: number;
   maxHp?: number;
@@ -124,6 +126,7 @@ export interface Bullet {
   age: number;
   phantomWallPending: boolean;
   hasSplit: boolean;
+  isBackfire?: boolean;
 }
 
 export type GamePhase = 'PLAYING' | 'ROUND_OVER' | 'DRAFT' | 'MATCH_OVER';

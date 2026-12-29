@@ -8,6 +8,7 @@ import {
 import { ARENA_BOUNDS, getMapForRound } from './maps';
 import {
   castCircleWalls,
+  clampAndReflectBounds,
   reflectVelocity,
   resolvePlayerWallCollisions,
   sweptCircleCircle,
@@ -175,11 +176,28 @@ function enforceBulletCap(state: GameState): void {
   }
 }
 
+function damageDestructibleWall(state: GameState, wallId: string | null, bounces: number): void {
+  if (!wallId) return;
+  const wIdx = state.walls.findIndex((w) => w.id === wallId);
+  if (wIdx >= 0 && state.walls[wIdx].destructible && state.walls[wIdx].hp !== undefined) {
+    const pillar = state.walls[wIdx];
+    const pillarDmg = bounces >= 1 ? 50 : 25;
+    pillar.hp = Math.max(0, (pillar.hp ?? 50) - pillarDmg);
+    if (pillar.hp <= 0) {
+      const cx = pillar.x + pillar.w / 2;
+      const cy = pillar.y + pillar.h / 2;
+      state.walls.splice(wIdx, 1);
+      state.events.push({ type: 'pillar_break', x: cx, y: cy, wallId: pillar.id });
+    }
+  }
+}
+
 function spawnBullet(
   state: GameState,
   player: Player,
   angle: number,
   damageScale = 1.0,
+  isBackfire = false,
 ): void {
   const heavyStacks = getCardStacks(player, 'heavy_slug');
   const ricochetStacks = getCardStacks(player, 'ricochet_plus');
@@ -194,8 +212,19 @@ function spawnBullet(
   const dirX = Math.cos(angle);
   const dirY = Math.sin(angle);
   const spawnDist = player.radius + radius + 2;
-  const spawnX = player.x + dirX * spawnDist;
-  const spawnY = player.y + dirY * spawnDist;
+  let spawnX = player.x + dirX * spawnDist;
+  let spawnY = player.y + dirY * spawnDist;
+
+  // Muzzle-spawn raycast guard against all walls and arena boundaries
+  const spawnHit = castCircleWalls(
+    player.x,
+    player.y,
+    dirX * spawnDist,
+    dirY * spawnDist,
+    radius,
+    state.bounds,
+    state.walls,
+  );
 
   const bullet: Bullet = {
     id: state.nextBulletId++,
@@ -214,9 +243,30 @@ function spawnBullet(
     age: 0,
     phantomWallPending: phantomStacks > 0,
     hasSplit: false,
+    isBackfire,
   };
 
+  const splitClones: Bullet[] = [];
+
+  if (spawnHit) {
+    if (bullet.phantomWallPending && !spawnHit.isOuterBoundary) {
+      // PHANTOM WALL passes through interior wall on spawn
+      bullet.phantomWallPending = false;
+    } else {
+      bullet.x = spawnHit.x + spawnHit.nx * 0.5;
+      bullet.y = spawnHit.y + spawnHit.ny * 0.5;
+      damageDestructibleWall(state, spawnHit.wallId, bullet.bounces);
+      handleBounceReflection(state, bullet, spawnHit.nx, spawnHit.ny, splitClones);
+    }
+  }
+
+  clampAndReflectBounds(bullet, state.bounds);
+
   state.bullets.push(bullet);
+  for (const clone of splitClones) {
+    clampAndReflectBounds(clone, state.bounds);
+    state.bullets.push(clone);
+  }
   enforceBulletCap(state);
 }
 
@@ -354,10 +404,10 @@ function updatePlayer(
     }
 
     if (backfireStacks >= 1) {
-      spawnBullet(state, player, player.aimAngle + Math.PI, scatterDamageScale);
+      spawnBullet(state, player, player.aimAngle + Math.PI, scatterDamageScale, true);
     }
     if (backfireStacks >= 2) {
-      spawnBullet(state, player, player.aimAngle + Math.PI + 0.14, scatterDamageScale);
+      spawnBullet(state, player, player.aimAngle + Math.PI + 0.14, scatterDamageScale, true);
     }
 
     player.reloadTimer = player.reloadDuration;
@@ -691,7 +741,8 @@ function stepBullets(state: GameState, dt: number): void {
         const selfDamage = hitPlayer.id === b.ownerId;
         let dmg = getBulletDamage(b);
         if (selfDamage) {
-          dmg = Math.round(dmg * 0.75);
+          const selfMult = b.isBackfire ? 0.25 : 0.75;
+          dmg = Math.max(1, Math.round(dmg * selfMult));
         }
         applyDamageToPlayer(state, hitPlayer, b.ownerId, dmg, b.x, b.y, b.bounces, b.parried, selfDamage);
         ownerExpired.add(b.ownerId);
@@ -744,8 +795,8 @@ function stepBullets(state: GameState, dt: number): void {
         remainingDt *= 1 - bestBumperT;
         continue;
       } else if (wallHit) {
-        const isInteriorWall = wallHit.wallId !== null && !wallHit.wallId.startsWith('bound_');
-        if (b.phantomWallPending && isInteriorWall) {
+        // PHANTOM WALL only passes through interior walls — never outer arena boundaries
+        if (b.phantomWallPending && !wallHit.isOuterBoundary) {
           b.phantomWallPending = false;
           skipWallId = wallHit.wallId;
           b.x = wallHit.x + dx * 0.01;
@@ -757,20 +808,7 @@ function stepBullets(state: GameState, dt: number): void {
         b.x = wallHit.x + wallHit.nx * 0.5;
         b.y = wallHit.y + wallHit.ny * 0.5;
 
-        if (wallHit.wallId) {
-          const wIdx = state.walls.findIndex((w) => w.id === wallHit.wallId);
-          if (wIdx >= 0 && state.walls[wIdx].destructible && state.walls[wIdx].hp !== undefined) {
-            const pillar = state.walls[wIdx];
-            const pillarDmg = b.bounces >= 1 ? 50 : 25;
-            pillar.hp = Math.max(0, (pillar.hp ?? 50) - pillarDmg);
-            if (pillar.hp <= 0) {
-              const cx = pillar.x + pillar.w / 2;
-              const cy = pillar.y + pillar.h / 2;
-              state.walls.splice(wIdx, 1);
-              state.events.push({ type: 'pillar_break', x: cx, y: cy, wallId: pillar.id });
-            }
-          }
-        }
+        damageDestructibleWall(state, wallHit.wallId, b.bounces);
 
         if (!handleBounceReflection(state, b, wallHit.nx, wallHit.ny, newlySpawnedBullets)) {
           ownerExpired.add(b.ownerId);
@@ -782,6 +820,18 @@ function stepBullets(state: GameState, dt: number): void {
     }
 
     if (alive) {
+      const safety = clampAndReflectBounds(b, state.bounds);
+      if (safety.bounced && b.bounces < b.maxBounces) {
+        b.bounces += 1;
+        state.events.push({
+          type: 'bounce',
+          x: b.x,
+          y: b.y,
+          bounces: b.bounces,
+          becameOvercharged: b.bounces === 1,
+          becameSupercharged: b.bounces === 2,
+        });
+      }
       survivingBullets.push(b);
     }
   }

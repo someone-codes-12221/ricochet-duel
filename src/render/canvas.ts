@@ -83,9 +83,11 @@ export class GameRenderer {
   };
 
   // Hitboxes in logical coordinates for HUD & overlays
-  public muteButtonRect: Rect = { x: 572, y: 16, w: 62, h: 48 };
-  public touchToggleRect: Rect = { x: 644, y: 16, w: 74, h: 48 };
-  public rematchButtonRect: Rect = { x: 490, y: 420, w: 300, h: 64 };
+  public muteButtonRect: Rect = { x: 635, y: 16, w: 66, h: 48 };
+  public touchToggleRect: Rect = { x: 709, y: 16, w: 78, h: 48 };
+  public pauseButtonRect: Rect = { x: 795, y: 16, w: 72, h: 48 };
+  public rematchButtonRect: Rect = { x: 390, y: 425, w: 240, h: 64 };
+  public menuButtonRect: Rect = { x: 650, y: 425, w: 240, h: 64 };
   public draftCardRects: Rect[] = [
     { x: 145, y: 245, w: 305, h: 310 },
     { x: 487, y: 245, w: 305, h: 310 },
@@ -179,6 +181,11 @@ export class GameRenderer {
     isMuted: boolean,
     touchState?: TouchOverlayState,
     aimingFlags: [boolean, boolean] = [false, false],
+    renderOpts: {
+      isBotMatch?: boolean;
+      botToast?: { text: string; alpha: number } | null;
+      showTouchOverlay?: boolean;
+    } = {},
   ): void {
     const ctx = this.ctx;
     const {
@@ -192,6 +199,8 @@ export class GameRenderer {
       cssH,
       isPortrait,
     } = this.transform;
+    const isBotMatch = Boolean(renderOpts.isBotMatch);
+    const showTouch = Boolean(renderOpts.showTouchOverlay ?? true) && state.phase === 'PLAYING';
 
     ctx.imageSmoothingEnabled = true;
 
@@ -226,8 +235,11 @@ export class GameRenderer {
     this.drawMuzzleFlashes(ctx, fx);
     this.drawFx(ctx, fx);
     this.drawSuddenDeathBorder(ctx, state, fx);
-    this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false);
-    this.drawOverlayBanners(ctx, state);
+    this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false, isBotMatch);
+    if (renderOpts.botToast) {
+      this.drawBotToast(ctx, renderOpts.botToast.text, renderOpts.botToast.alpha);
+    }
+    this.drawOverlayBanners(ctx, state, isBotMatch);
 
     if (fx.invertFrames > 0) {
       ctx.save();
@@ -244,7 +256,7 @@ export class GameRenderer {
       this.drawPortraitBanner(ctx, cssW, cssH, dpr, offsetY + LOGICAL_HEIGHT * scale);
     }
 
-    if (touchState && touchState.enabled) {
+    if (touchState && touchState.enabled && showTouch) {
       renderTouchOverlay(ctx, cssW, cssH, dpr, touchState, state.players[0]);
     }
   }
@@ -853,12 +865,34 @@ export class GameRenderer {
     ctx.restore();
   }
 
+  private drawBotToast(ctx: CanvasRenderingContext2D, text: string, alpha: number): void {
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.fillStyle = 'rgba(17, 19, 25, 0.92)';
+    ctx.fillRect(420, 96, 440, 44);
+    ctx.strokeStyle = PALETTE.p2;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(420, 96, 440, 44);
+
+    ctx.font = `400 22px ${FONT_GAME}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = PALETTE.wallShadow;
+    ctx.lineWidth = 3;
+    ctx.strokeText(text, LOGICAL_WIDTH / 2, 118);
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillText(text, LOGICAL_WIDTH / 2, 118);
+    ctx.restore();
+  }
+
   private drawHud(
     ctx: CanvasRenderingContext2D,
     state: GameState,
     fx: FxManager,
     isMuted: boolean,
     touchUiEnabled: boolean,
+    isBotMatch: boolean,
   ): void {
     ctx.save();
 
@@ -870,8 +904,8 @@ export class GameRenderer {
     const p1 = state.players[0];
     const p2 = state.players[1];
 
-    this.drawHudPlayerPanel(ctx, p1, fx.drainHp[0], 60, false, state.roundsToWin);
-    this.drawHudPlayerPanel(ctx, p2, fx.drainHp[1], 1220, true, state.roundsToWin);
+    this.drawHudPlayerPanel(ctx, p1, fx.drainHp[0], 60, false, state.roundsToWin, false);
+    this.drawHudPlayerPanel(ctx, p2, fx.drainHp[1], 1220, true, state.roundsToWin, isBotMatch);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -880,21 +914,21 @@ export class GameRenderer {
 
     ctx.font = `400 20px ${FONT_GAME}`;
     const roundTitle = `R${state.round} · ${state.mapName}`;
-    ctx.strokeText(roundTitle, 464, 26);
+    ctx.strokeText(roundTitle, 492, 26);
     ctx.fillStyle = PALETTE.white;
-    ctx.fillText(roundTitle, 464, 26);
+    ctx.fillText(roundTitle, 492, 26);
 
     if (state.suddenDeathInset > 0) {
       ctx.font = `400 20px ${FONT_GAME}`;
-      ctx.strokeText('SUDDEN DEATH', 464, 54);
+      ctx.strokeText('SUDDEN DEATH', 492, 54);
       ctx.fillStyle = PALETTE.hazardRed;
-      ctx.fillText('SUDDEN DEATH', 464, 54);
+      ctx.fillText('SUDDEN DEATH', 492, 54);
     } else {
       ctx.font = `400 20px ${FONT_GAME}`;
       const ftText = `FT${state.roundsToWin}`;
-      ctx.strokeText(ftText, 464, 54);
+      ctx.strokeText(ftText, 492, 54);
       ctx.fillStyle = PALETTE.amber;
-      ctx.fillText(ftText, 464, 54);
+      ctx.fillText(ftText, 492, 54);
     }
 
     // Mute Toggle Button
@@ -921,6 +955,18 @@ export class GameRenderer {
     ctx.fillStyle = touchUiEnabled ? PALETTE.p1 : '#9BA4B8';
     ctx.fillText('TOUCH', t.x + t.w / 2, t.y + t.h / 2);
 
+    // PAUSE Button
+    const pb = this.pauseButtonRect;
+    ctx.fillStyle = '#181C26';
+    ctx.fillRect(pb.x, pb.y, pb.w, pb.h);
+    ctx.strokeStyle = PALETTE.amber;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pb.x, pb.y, pb.w, pb.h);
+
+    ctx.font = `400 22px ${FONT_MENU}`;
+    ctx.fillStyle = PALETTE.amber;
+    ctx.fillText('PAUSE', pb.x + pb.w / 2, pb.y + pb.h / 2);
+
     ctx.restore();
   }
 
@@ -931,9 +977,10 @@ export class GameRenderer {
     anchorX: number,
     alignRight: boolean,
     roundsToWin: number,
+    isBot: boolean,
   ): void {
     const color = p.id === 0 ? PALETTE.p1 : PALETTE.p2;
-    const label = p.id === 0 ? 'P1' : 'P2';
+    const label = p.id === 0 ? 'P1' : isBot ? 'BOT' : 'P2';
     const barW = 290;
     const barH = 22;
     const barX = alignRight ? anchorX - barW : anchorX;
@@ -990,10 +1037,19 @@ export class GameRenderer {
     }
   }
 
-  private drawOverlayBanners(ctx: CanvasRenderingContext2D, state: GameState): void {
+  private drawOverlayBanners(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    isBotMatch: boolean,
+  ): void {
     if (state.phase === 'ROUND_OVER' && state.roundWinner !== null) {
       const winnerColor = state.roundWinner === 0 ? PALETTE.p1 : PALETTE.p2;
-      const label = state.roundWinner === 0 ? 'P1 WINS ROUND' : 'P2 WINS ROUND';
+      const label =
+        state.roundWinner === 0
+          ? 'P1 WINS ROUND'
+          : isBotMatch
+            ? 'BOT WINS ROUND'
+            : 'P2 WINS ROUND';
 
       ctx.save();
       ctx.fillStyle = 'rgba(9, 10, 14, 0.72)';
@@ -1014,15 +1070,20 @@ export class GameRenderer {
     }
 
     if (state.phase === 'DRAFT' && state.draftPlayerId !== null) {
-      this.drawDraftOverlay(ctx, state);
+      this.drawDraftOverlay(ctx, state, isBotMatch);
     }
 
     if (state.phase === 'MATCH_OVER' && state.matchWinner !== null) {
       const winnerColor = state.matchWinner === 0 ? PALETTE.p1 : PALETTE.p2;
-      const label = state.matchWinner === 0 ? 'PLAYER 1 VICTORY!' : 'PLAYER 2 VICTORY!';
+      const label =
+        state.matchWinner === 0
+          ? 'PLAYER 1 VICTORY!'
+          : isBotMatch
+            ? 'BOT VICTORY!'
+            : 'PLAYER 2 VICTORY!';
 
       ctx.save();
-      ctx.fillStyle = 'rgba(9, 10, 14, 0.84)';
+      ctx.fillStyle = 'rgba(9, 10, 14, 0.86)';
       ctx.fillRect(0, 80, LOGICAL_WIDTH, LOGICAL_HEIGHT - 80);
 
       ctx.font = `400 54px ${FONT_GAME}`;
@@ -1030,16 +1091,17 @@ export class GameRenderer {
       ctx.textBaseline = 'middle';
       ctx.strokeStyle = PALETTE.wallShadow;
       ctx.lineWidth = 5;
-      ctx.strokeText(label, LOGICAL_WIDTH / 2, 290);
+      ctx.strokeText(label, LOGICAL_WIDTH / 2, 265);
       ctx.fillStyle = winnerColor;
-      ctx.fillText(label, LOGICAL_WIDTH / 2, 290);
+      ctx.fillText(label, LOGICAL_WIDTH / 2, 265);
 
       ctx.font = `400 28px ${FONT_GAME}`;
-      const scoreText = `FINAL SCORE: ${state.players[0].score} - ${state.players[1].score}`;
-      ctx.strokeText(scoreText, LOGICAL_WIDTH / 2, 355);
+      const scoreText = `FINAL SCORE: ${state.players[0].score} - ${state.players[1].score}  (${state.round} ROUNDS)`;
+      ctx.strokeText(scoreText, LOGICAL_WIDTH / 2, 340);
       ctx.fillStyle = PALETTE.white;
-      ctx.fillText(scoreText, LOGICAL_WIDTH / 2, 355);
+      ctx.fillText(scoreText, LOGICAL_WIDTH / 2, 340);
 
+      // REMATCH button
       const r = this.rematchButtonRect;
       ctx.fillStyle = winnerColor;
       ctx.fillRect(r.x, r.y, r.w, r.h);
@@ -1050,6 +1112,18 @@ export class GameRenderer {
       ctx.font = `400 32px ${FONT_MENU}`;
       ctx.fillStyle = PALETTE.bgOuter;
       ctx.fillText('REMATCH [R]', r.x + r.w / 2, r.y + r.h / 2);
+
+      // MAIN MENU button
+      const mb = this.menuButtonRect;
+      ctx.fillStyle = '#151924';
+      ctx.fillRect(mb.x, mb.y, mb.w, mb.h);
+      ctx.strokeStyle = PALETTE.white;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(mb.x, mb.y, mb.w, mb.h);
+
+      ctx.font = `400 32px ${FONT_MENU}`;
+      ctx.fillStyle = PALETTE.white;
+      ctx.fillText('MAIN MENU', mb.x + mb.w / 2, mb.y + mb.h / 2);
       ctx.restore();
     }
   }
@@ -1071,10 +1145,14 @@ export class GameRenderer {
     ctx.fillText(text, x, y);
   }
 
-  private drawDraftOverlay(ctx: CanvasRenderingContext2D, state: GameState): void {
+  private drawDraftOverlay(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    isBotMatch: boolean,
+  ): void {
     const drafter = state.players[state.draftPlayerId!];
     const pColor = drafter.id === 0 ? PALETTE.p1 : PALETTE.p2;
-    const pName = drafter.id === 0 ? 'PLAYER 1' : 'PLAYER 2';
+    const pName = drafter.id === 0 ? 'PLAYER 1' : isBotMatch ? 'BOT' : 'PLAYER 2';
 
     ctx.save();
     ctx.fillStyle = 'rgba(9, 10, 14, 0.86)';
