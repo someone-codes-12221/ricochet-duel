@@ -1,7 +1,7 @@
 import { type Connection, Server } from 'partyserver';
 import type { MatchmakerToClientMessage } from '../../src/net/protocol';
 
-const QUEUE_TIMEOUT_MS = 4500;
+const QUEUE_TIMEOUT_MS = 15000;
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 function generateRoomId(): string {

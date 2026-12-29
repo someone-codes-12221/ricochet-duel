@@ -239,7 +239,17 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  let quickplayCountdownTimer: number | null = null;
+
+  const clearQuickplayCountdown = (): void => {
+    if (quickplayCountdownTimer !== null) {
+      window.clearInterval(quickplayCountdownTimer);
+      quickplayCountdownTimer = null;
+    }
+  };
+
   const cancelOnline = (): void => {
+    clearQuickplayCountdown();
     quickplayHandle?.cancel();
     quickplayHandle = null;
     if (activeTransport) {
@@ -354,13 +364,20 @@ async function bootstrap(): Promise<void> {
 
   const startQuickplay = (): void => {
     cancelOnline();
-    titleScreen.showSearchingStatus('SEARCHING FOR OPPONENT...');
+    let remainingSec = 15;
+    titleScreen.showSearchingStatus(`SEARCHING FOR OPPONENT (${remainingSec}s)...`);
+    quickplayCountdownTimer = window.setInterval(() => {
+      remainingSec = Math.max(1, remainingSec - 1);
+      titleScreen.showSearchingStatus(`SEARCHING FOR OPPONENT (${remainingSec}s)...`);
+    }, 1000);
     quickplayHandle = startQuickplaySearch(getConfiguredPartyHost(), {
       onMatched: (roomId) => {
+        clearQuickplayCountdown();
         quickplayHandle = null;
         joinOnlineRoom(roomId, false);
       },
       onBackfillBot: (reason) => {
+        clearQuickplayCountdown();
         quickplayHandle = null;
         showGlobalToast(reason);
         titleScreen.hideSearchingStatus();

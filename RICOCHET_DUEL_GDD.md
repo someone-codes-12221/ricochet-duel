@@ -296,7 +296,7 @@ Build strictly one milestone at a time. After completing each milestone, run `np
   - Integrated `src/platform/crazygames.ts` (init, lifecycle hooks, midgame/rewarded ads with audio mute/pause, cloud save, systemInfo-gated touch joysticks, Phase 2 invite stubs) and upgraded all 24 cosmetics (including 4 Mythic items).
   - Verified readability inside an `800 × 450` viewport and confirmed `dist/` uses strictly relative paths.
 - **Milestone 6 (Phase 2 — Online Multiplayer — COMPLETED):**
-  - Implemented `server/` using Cloudflare Workers Free Tier (`new_sqlite_classes: ["DuelRoom", "Matchmaker"]` in `server/wrangler.jsonc`), `partyserver`, `60Hz` authoritative `src/sim/` execution with `20Hz` state snapshots, `4.5s` Quickplay Bot backfill, same-room rematch, and `4s` disconnect grace.
+  - Implemented `server/` using Cloudflare Workers Free Tier (`new_sqlite_classes: ["DuelRoom", "Matchmaker"]` in `server/wrangler.jsonc`), `partyserver`, `60Hz` authoritative `src/sim/` execution with `20Hz` state snapshots, `15s` Quickplay Bot backfill (no backfill in private/instant rooms), same-room rematch, and `4s` disconnect grace.
   - Implemented `PartyTransport` (`partysocket`) in `src/net/partyTransport.ts` with `20Hz` input throttling, `60ms` interpolation buffer, cosmetic/username sync, offline Bot fallback, and CrazyGames SDK v3 "Play with Friends" (`getInviteParam`, `isInstantMultiplayer`, `inviteLink`, `updateRoom`, `leftRoom`, `addJoinRoomListener`).
 
 Start now by confirming you understand the architecture constraints, then execute **Milestone 1** only.
