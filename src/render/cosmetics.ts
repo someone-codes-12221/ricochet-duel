@@ -391,3 +391,289 @@ export function getBotCosmeticLoadout(tier: BotTier, seed: number): EquippedLoad
     parryFx: pickFrom(parries),
   };
 }
+
+export interface MorphFragment {
+  angle: number;
+  speed: number;
+  rot: number;
+  vRot: number;
+  size: number;
+  sides: number;
+  color: string;
+}
+
+export interface DeathMorphEffect {
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  skinId: SkinId;
+  killFxId: KillFxId;
+  impactAngle: number;
+  age: number;
+  duration: number;
+  fragments: MorphFragment[];
+}
+
+export function createDeathMorphEffect(
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  skinId: SkinId,
+  killFxId: KillFxId,
+  impactAngle: number,
+): DeathMorphEffect {
+  const fragCount = killFxId === 'kill_glass' ? 9 : 8;
+  const fragments: MorphFragment[] = [];
+  for (let i = 0; i < fragCount; i++) {
+    const a = (i / fragCount) * Math.PI * 2 + (i % 2 === 0 ? 0.14 : -0.14);
+    fragments.push({
+      angle: a,
+      speed: 130 + (i % 3) * 75,
+      rot: a,
+      vRot: (i % 2 === 0 ? 1 : -1) * (5 + (i % 4) * 2),
+      size: radius * (0.35 + (i % 3) * 0.12),
+      sides: killFxId === 'kill_glass' ? 3 : 4,
+      color: i % 3 === 0 ? '#FFFFFF' : killFxId === 'kill_nova' ? '#FFE600' : color,
+    });
+  }
+
+  return {
+    x,
+    y,
+    radius,
+    color,
+    skinId,
+    killFxId,
+    impactAngle,
+    age: 0,
+    duration: 0.65,
+    fragments,
+  };
+}
+
+function drawPolygon24(
+  ctx: CanvasRenderingContext2D,
+  radiusFn: (theta: number, idx: number) => number,
+  fill: string,
+  stroke?: string,
+  lineWidth = 3,
+): void {
+  const N = 24;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const theta = (i / N) * Math.PI * 2;
+    const r = radiusFn(theta, i);
+    const px = Math.cos(theta) * r;
+    const py = Math.sin(theta) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (stroke) {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+}
+
+export function paintDeathMorph(ctx: CanvasRenderingContext2D, m: DeathMorphEffect): void {
+  const { age, duration, radius, color, killFxId, impactAngle } = m;
+  if (age >= duration) return;
+
+  ctx.save();
+  ctx.translate(m.x, m.y);
+
+  // Stage 1 (0–90ms): Impact Squash & Flash perpendicular to bullet hit vector
+  if (age < 0.09) {
+    ctx.rotate(impactAngle);
+    ctx.scale(0.62, 1.45);
+    paintPuckSkin(ctx, m.skinId, radius, color, true, age, 1);
+    ctx.restore();
+    return;
+  }
+
+  // Stage 2 (90–340ms): 24-vertex Unstable Geometry Morph
+  if (age < 0.34) {
+    const t2 = (age - 0.09) / 0.25; // 0..1
+
+    switch (killFxId) {
+      case 'kill_glass': {
+        const swell = 1 + 0.16 * Math.sin(t2 * Math.PI);
+        if (t2 < 0.6) {
+          drawPolygon24(
+            ctx,
+            (_th, i) => radius * swell * (i % 4 === 0 ? 1.06 : 0.97),
+            '#E8F7FF',
+            '#090A0E',
+            3,
+          );
+          // Branching black/white fracture lines crawling across surface
+          ctx.strokeStyle = '#090A0E';
+          ctx.lineWidth = 2.5;
+          const reach = radius * (0.3 + t2 * 1.15);
+          for (let k = 0; k < 5; k++) {
+            const a = (k / 5) * Math.PI * 2 + impactAngle;
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(Math.cos(a) * reach * 0.55, Math.sin(a) * reach * 0.55);
+            ctx.lineTo(Math.cos(a + 0.35) * reach, Math.sin(a + 0.35) * reach);
+            ctx.stroke();
+          }
+        } else {
+          // Split into sharp angular wedges
+          const splitFrac = (t2 - 0.6) / 0.4;
+          paintMorphFragments(ctx, m, splitFrac * 0.25, 1.0);
+        }
+        break;
+      }
+
+      case 'kill_ink': {
+        ctx.globalAlpha = 1 - t2 * 0.25;
+        drawPolygon24(
+          ctx,
+          (th) =>
+            radius *
+            (1 +
+              0.38 * t2 * Math.sin(th * 3 + t2 * 5) +
+              0.24 * t2 * Math.cos(th * 5 - t2 * 4)),
+          color,
+          '#090A0E',
+          4,
+        );
+        break;
+      }
+
+      case 'kill_mono': {
+        if (t2 < 0.65) {
+          // CRT collapse into razor-thin blazing white horizontal energy slit
+          const c = t2 / 0.65;
+          const sx = 1 + c * 1.9;
+          const sy = Math.max(0.06, 1 - c * 0.94);
+          ctx.scale(sx, sy);
+          drawPolygon24(ctx, () => radius, '#FFFFFF', '#090A0E', 2);
+        } else {
+          // Snap into 4-point inverted flash cross
+          const crossT = (t2 - 0.65) / 0.35;
+          drawPolygon24(
+            ctx,
+            (_th, i) => (i % 6 === 0 ? radius * (1.8 + crossT * 0.9) : radius * 0.22),
+            '#FFFFFF',
+            '#090A0E',
+            3,
+          );
+        }
+        break;
+      }
+
+      case 'kill_nova': {
+        if (t2 < 0.45) {
+          // Implode tightly into bright amber/white singularity dot
+          const imp = t2 / 0.45;
+          const r = radius * (1 - imp * 0.75);
+          drawPolygon24(ctx, () => r, '#FFFFFF', '#FFE600', 4);
+        } else {
+          // Burst outward into 3 morphing, distorting shockwave rings
+          const b = (t2 - 0.45) / 0.55;
+          for (let ring = 0; ring < 3; ring++) {
+            const rr = radius * (0.6 + b * (2.2 + ring * 0.9));
+            ctx.globalAlpha = Math.max(0, 1 - b * 0.7);
+            ctx.strokeStyle = ring === 0 ? '#FFFFFF' : ring === 1 ? '#FFE600' : color;
+            ctx.lineWidth = 4 - ring;
+            ctx.beginPath();
+            for (let i = 0; i <= 24; i++) {
+              const th = (i / 24) * Math.PI * 2;
+              const wobble = 1 + 0.14 * Math.sin(th * 4 + ring * 2 + b * 8);
+              const px = Math.cos(th) * rr * wobble;
+              const py = Math.sin(th) * rr * wobble;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+        }
+        break;
+      }
+
+      case 'kill_shard':
+      default: {
+        // Circle morphs into jagged crystalline multi-point star and twists
+        ctx.rotate(t2 * 0.9);
+        drawPolygon24(
+          ctx,
+          (_th, i) =>
+            i % 2 === 0
+              ? radius * (1 + t2 * 0.65)
+              : radius * Math.max(0.28, 1 - t2 * 0.58),
+          color,
+          '#FFFFFF',
+          3,
+        );
+        break;
+      }
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // Stage 3 (340–650ms): Residual Dissolve — morph fragments shrink cleanly to zero
+  const t3 = (age - 0.34) / 0.31; // 0..1
+  const scale = Math.max(0, 1 - t3);
+  ctx.globalAlpha = scale;
+
+  if (killFxId === 'kill_ink') {
+    // Organic ink splatter fades cleanly on arena floor
+    drawPolygon24(
+      ctx,
+      (th) =>
+        radius *
+        (1.1 + 0.35 * Math.sin(th * 3 + 5) + 0.22 * Math.cos(th * 5 - 4)) *
+        (0.85 + 0.15 * scale),
+      color,
+      '#090A0E',
+      3,
+    );
+  } else {
+    paintMorphFragments(ctx, m, 0.25 + t3 * 0.45, scale);
+  }
+
+  ctx.restore();
+}
+
+function paintMorphFragments(
+  ctx: CanvasRenderingContext2D,
+  m: DeathMorphEffect,
+  travelSec: number,
+  scale: number,
+): void {
+  for (const f of m.fragments) {
+    const fx = Math.cos(f.angle) * f.speed * travelSec;
+    const fy = Math.sin(f.angle) * f.speed * travelSec;
+    const sz = f.size * scale;
+    if (sz <= 0.5) continue;
+
+    ctx.save();
+    ctx.translate(fx, fy);
+    ctx.rotate(f.rot + f.vRot * travelSec);
+    ctx.fillStyle = f.color;
+    ctx.strokeStyle = '#090A0E';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let s = 0; s < f.sides; s++) {
+      const a = (s / f.sides) * Math.PI * 2;
+      const px = Math.cos(a) * sz;
+      const py = Math.sin(a) * sz;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+

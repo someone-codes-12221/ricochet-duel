@@ -2,7 +2,9 @@ import type { BotTier } from '../ai/bot';
 import { audioManager } from '../audio/audioManager';
 import type { PurchaseProvider } from '../platform/store';
 import {
+  createDeathMorphEffect,
   paintBulletTrail,
+  paintDeathMorph,
   paintPuckSkin,
   triggerKillFx,
   triggerParryFx,
@@ -45,21 +47,25 @@ const CATEGORY_TABS: readonly { id: CosmeticCategory; label: string }[] = [
 ];
 
 function injectSharedUiStyles(): void {
-  if (document.getElementById('rd-ui-styles')) return;
+  const existing = document.getElementById('rd-ui-styles');
+  if (existing) existing.remove();
   const style = document.createElement('style');
   style.id = 'rd-ui-styles';
   style.textContent = `
     .rd-overlay {
       position: fixed;
       inset: 0;
+      width: 100dvw;
+      height: 100dvh;
       z-index: 20;
       display: flex;
       flex-direction: column;
-      padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
-        max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+      padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+        max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
       background: radial-gradient(circle at 50% 40%, rgba(17, 19, 25, 0.72), rgba(9, 10, 14, 0.88));
       box-sizing: border-box;
       overflow: hidden;
+      overflow-x: hidden;
     }
     .rd-overlay.rd-hidden { display: none; }
 
@@ -74,13 +80,15 @@ function injectSharedUiStyles(): void {
     .rd-topbar-group {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       position: relative;
+      flex-wrap: wrap;
     }
     .rd-pill-btn {
       font-family: var(--font-game);
-      font-size: clamp(14px, 2vw, 18px);
-      padding: 5px 12px;
+      font-size: clamp(13px, 2vw, 18px);
+      padding: 6px 12px;
+      min-height: 36px;
       color: #F3F4F8;
       background: rgba(17, 19, 25, 0.92);
       border: 2px solid #2D3448;
@@ -89,6 +97,7 @@ function injectSharedUiStyles(): void {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      box-sizing: border-box;
     }
     .rd-pill-btn:hover { border-color: #00E5FF; }
     .rd-pill-shards { border-color: #FFB800; color: #FFB800; }
@@ -98,19 +107,12 @@ function injectSharedUiStyles(): void {
       flex: 1;
       min-height: 0;
       display: grid;
-      grid-template-columns: 1.25fr 0.95fr;
-      gap: clamp(10px, 2.2vw, 24px);
+      grid-template-columns: 1.2fr 0.95fr;
+      gap: clamp(8px, 2vw, 22px);
       align-items: center;
       max-width: 1080px;
       width: 100%;
       margin: 0 auto;
-    }
-    @media (max-width: 680px) {
-      .rd-hub-grid {
-        grid-template-columns: 1fr;
-        align-content: center;
-        gap: 10px;
-      }
     }
 
     .rd-hero-col {
@@ -118,13 +120,14 @@ function injectSharedUiStyles(): void {
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: clamp(6px, 1.5vh, 14px);
+      gap: clamp(6px, 1.4dvh, 14px);
       text-align: center;
+      min-width: 0;
     }
     .rd-title-logo {
       display: block;
-      max-width: min(82vw, 480px);
-      max-height: min(32dvh, 210px);
+      max-width: min(84vw, 460px);
+      max-height: min(30dvh, 200px);
       width: auto;
       height: auto;
       object-fit: contain;
@@ -141,7 +144,8 @@ function injectSharedUiStyles(): void {
       font-family: var(--font-menu-solid);
       font-size: clamp(14px, 2vw, 19px);
       letter-spacing: 0.06em;
-      padding: 4px 13px;
+      padding: 5px 13px;
+      min-height: 36px;
       color: #9BA4B8;
       background: #151924;
       border: 2px solid #2D3448;
@@ -156,16 +160,17 @@ function injectSharedUiStyles(): void {
     .rd-btn-row {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
+      gap: clamp(8px, 1.5vw, 12px);
       justify-content: center;
     }
     .rd-menu-btn {
       position: relative;
       font-family: var(--font-menu);
-      font-size: clamp(20px, 3.2vw, 30px);
+      font-size: clamp(20px, 3vw, 30px);
       letter-spacing: 0.06em;
       line-height: 1;
-      padding: 9px 22px;
+      padding: clamp(8px, 1.4dvh, 11px) clamp(16px, 2.5vw, 24px);
+      min-height: 44px;
       color: #F3F4F8;
       background: #111319;
       border: 3px solid #00E5FF;
@@ -207,6 +212,9 @@ function injectSharedUiStyles(): void {
       gap: 10px;
       min-width: 0;
     }
+    .rd-mobile-bounties-btn {
+      display: none;
+    }
     .rd-card-panel {
       background: rgba(17, 19, 25, 0.92);
       border: 2px solid #2D3448;
@@ -220,8 +228,9 @@ function injectSharedUiStyles(): void {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      gap: 8px;
       font-family: var(--font-game);
-      font-size: 16px;
+      font-size: clamp(14px, 2vw, 18px);
       color: #FFB800;
     }
     .rd-loadout-row {
@@ -259,8 +268,9 @@ function injectSharedUiStyles(): void {
     }
     .rd-mini-btn {
       font-family: var(--font-menu-solid);
-      font-size: 15px;
-      padding: 3px 10px;
+      font-size: clamp(14px, 2vw, 16px);
+      padding: 5px 12px;
+      min-height: 36px;
       background: #182230;
       color: #00E5FF;
       border: 2px solid #00E5FF;
@@ -273,10 +283,58 @@ function injectSharedUiStyles(): void {
       border-color: #FFFFFF;
     }
 
+    /* Touch device tap targets & Local 2P hiding */
+    @media (pointer: coarse) {
+      .rd-pill-btn, .rd-tier-pill, .rd-mini-btn, .rd-menu-btn {
+        min-height: 44px;
+        min-width: 44px;
+      }
+      .rd-local2p-btn {
+        display: none !important;
+      }
+    }
+
+    /* Mobile Portrait (360x740 .. 430x932) */
+    @media (max-width: 720px) and (orientation: portrait) {
+      .rd-hub-grid {
+        grid-template-columns: 1fr;
+        align-content: center;
+        gap: 12px;
+      }
+      .rd-title-logo {
+        max-height: 18dvh;
+        max-width: 82vw;
+      }
+      .rd-side-col {
+        display: none;
+      }
+      .rd-mobile-bounties-btn {
+        display: inline-flex;
+      }
+    }
+
+    /* Short Mobile Landscape (640x360 .. 932x430) */
+    @media (max-height: 500px) {
+      .rd-overlay {
+        padding: max(4px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+          max(4px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+      }
+      .rd-title-logo {
+        max-height: 24dvh;
+      }
+      .rd-hub-grid {
+        gap: 10px;
+      }
+      .rd-card-panel {
+        padding: 6px 8px;
+        gap: 4px;
+      }
+    }
+
     /* Popovers & Modals */
     .rd-popover {
       position: absolute;
-      top: 40px;
+      top: 46px;
       right: 0;
       width: 220px;
       background: #111319;
@@ -297,56 +355,116 @@ function injectSharedUiStyles(): void {
     .rd-modal-backdrop {
       position: fixed;
       inset: 0;
+      width: 100dvw;
+      height: 100dvh;
       z-index: 40;
-      background: rgba(9, 10, 14, 0.92);
+      background: rgba(9, 10, 14, 0.94);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 12px;
+      padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+        max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+      box-sizing: border-box;
+      overflow: hidden;
     }
     .rd-modal-backdrop.rd-hidden { display: none; }
     .rd-modal-box {
       width: min(920px, 100%);
-      max-height: min(640px, 94dvh);
+      height: min(620px, 94dvh);
       background: #111319;
       border: 3px solid #F3F4F8;
       box-shadow: 8px 8px 0 #090A0E;
       display: flex;
       flex-direction: column;
-      padding: 14px;
-      gap: 10px;
+      padding: clamp(8px, 2vw, 14px);
+      gap: 8px;
       box-sizing: border-box;
       overflow: hidden;
     }
+
+    /* Shop 2-Column Landscape / Stacked Portrait */
     .rd-shop-body {
       flex: 1;
       min-height: 0;
       display: grid;
-      grid-template-columns: 220px 1fr;
-      gap: 12px;
+      grid-template-columns: 0.42fr 0.58fr;
+      gap: 10px;
     }
-    @media (max-width: 640px) {
-      .rd-shop-body { grid-template-columns: 1fr; }
+    .rd-shop-preview-col {
+      background: #151924;
+      border: 2px solid #2D3448;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 0;
+    }
+    .rd-shop-right-col {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+      min-width: 0;
     }
     .rd-shop-grid {
+      flex: 1;
+      min-height: 0;
       overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
       gap: 8px;
       padding-right: 4px;
+      align-content: start;
     }
     .rd-shop-card {
       background: #151924;
       border: 2px solid #2D3448;
-      padding: 9px;
+      padding: 8px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 6px;
+      gap: 5px;
       cursor: pointer;
     }
     .rd-shop-card--equipped { border-color: #2EE59D; }
-    .rd-shop-card--selected { box-shadow: 0 0 0 2px #00E5FF; }
+    .rd-shop-card--selected {
+      border-color: #00E5FF;
+      box-shadow: inset 0 0 0 1px #00E5FF;
+    }
+    .rd-shop-action-btn {
+      width: 100%;
+      font-family: var(--font-menu-solid);
+      font-size: clamp(18px, 2.4vw, 22px);
+      letter-spacing: 0.05em;
+      min-height: 44px;
+      padding: 8px 12px;
+      border: 2px solid #FFFFFF;
+      cursor: pointer;
+      box-shadow: 3px 3px 0 #090A0E;
+    }
+    .rd-shop-action-btn--buy { background: #FFB800; color: #090A0E; }
+    .rd-shop-action-btn--confirm { background: #FF3B30; color: #FFFFFF; }
+    .rd-shop-action-btn--equip { background: #00E5FF; color: #090A0E; }
+    .rd-shop-action-btn--equipped { background: #182C25; color: #2EE59D; border-color: #2EE59D; cursor: default; }
+    .rd-shop-action-btn--locked { background: #1B1F2A; color: #7D879E; border-color: #3A4258; cursor: not-allowed; }
+
+    @media (max-width: 680px) and (orientation: portrait) {
+      .rd-shop-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+      }
+      .rd-shop-preview-col {
+        padding: 8px;
+        gap: 6px;
+      }
+      .rd-shop-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
   `;
   document.head.appendChild(style);
 }
@@ -363,6 +481,8 @@ export class TitleScreen {
   private shopDot!: HTMLSpanElement;
   private loadoutText!: HTMLDivElement;
   private bountiesContainer!: HTMLDivElement;
+  private drawerBountiesContainer!: HTMLDivElement;
+  private bountiesModal!: HTMLDivElement;
   private mixerPopover!: HTMLDivElement;
   private rulesModal!: HTMLDivElement;
 
@@ -430,6 +550,7 @@ export class TitleScreen {
 
     this.mixerPopover = this.buildMixerPopover();
     this.rulesModal = this.buildRulesModal();
+    this.bountiesModal = this.buildMobileBountiesModal();
 
     rightTop.appendChild(mixerBtn);
     rightTop.appendChild(rulesBtn);
@@ -442,7 +563,6 @@ export class TitleScreen {
     const hub = document.createElement('div');
     hub.className = 'rd-hub-grid';
 
-    // Hero Left Column
     const heroCol = document.createElement('div');
     heroCol.className = 'rd-hero-col';
 
@@ -483,7 +603,7 @@ export class TitleScreen {
 
     const localBtn = document.createElement('button');
     localBtn.type = 'button';
-    localBtn.className = 'rd-menu-btn rd-menu-btn--secondary';
+    localBtn.className = 'rd-menu-btn rd-menu-btn--secondary rd-local2p-btn';
     localBtn.textContent = 'LOCAL 2P';
     localBtn.addEventListener('click', () => {
       this.hide();
@@ -493,7 +613,7 @@ export class TitleScreen {
     const shopBtn = document.createElement('button');
     shopBtn.type = 'button';
     shopBtn.className = 'rd-menu-btn rd-menu-btn--amber';
-    shopBtn.textContent = 'SHOP / LOCKER';
+    shopBtn.textContent = 'SHOP';
     this.shopDot = document.createElement('span');
     this.shopDot.className = 'rd-dot-badge';
     shopBtn.appendChild(this.shopDot);
@@ -502,19 +622,29 @@ export class TitleScreen {
       callbacks.onOpenShop();
     });
 
+    const bountiesDrawerBtn = document.createElement('button');
+    bountiesDrawerBtn.type = 'button';
+    bountiesDrawerBtn.className = 'rd-menu-btn rd-mobile-bounties-btn';
+    bountiesDrawerBtn.textContent = 'BOUNTIES';
+    bountiesDrawerBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      this.refreshData();
+      this.bountiesModal.classList.remove('rd-hidden');
+    });
+
     btnRow.appendChild(botBtn);
     btnRow.appendChild(localBtn);
     btnRow.appendChild(shopBtn);
+    btnRow.appendChild(bountiesDrawerBtn);
 
     heroCol.appendChild(logo);
     heroCol.appendChild(tierRow);
     heroCol.appendChild(btnRow);
 
-    // Side Column (Loadout + Bounties)
+    // Side Column (Desktop / Landscape)
     const sideCol = document.createElement('div');
     sideCol.className = 'rd-side-col';
 
-    // Equipped Loadout Card
     const loadoutPanel = document.createElement('div');
     loadoutPanel.className = 'rd-card-panel';
     const loadoutHead = document.createElement('div');
@@ -533,8 +663,8 @@ export class TitleScreen {
     const loadoutRow = document.createElement('div');
     loadoutRow.className = 'rd-loadout-row';
     this.miniCanvas = document.createElement('canvas');
-    this.miniCanvas.width = 140;
-    this.miniCanvas.height = 56;
+    this.miniCanvas.width = 132;
+    this.miniCanvas.height = 52;
     this.miniCanvas.style.cssText = 'background:#090A0E;border:1px solid #232838;flex-shrink:0;';
     this.loadoutText = document.createElement('div');
     this.loadoutText.className = 'rd-loadout-meta';
@@ -543,7 +673,6 @@ export class TitleScreen {
     loadoutPanel.appendChild(loadoutHead);
     loadoutPanel.appendChild(loadoutRow);
 
-    // Bounties Card
     const bountiesPanel = document.createElement('div');
     bountiesPanel.className = 'rd-card-panel';
     const bountiesHead = document.createElement('div');
@@ -562,9 +691,7 @@ export class TitleScreen {
     bountiesHead.appendChild(freeAdPill);
 
     this.bountiesContainer = document.createElement('div');
-    this.bountiesContainer.style.display = 'flex';
-    this.bountiesContainer.style.flexDirection = 'column';
-    this.bountiesContainer.style.gap = '6px';
+    this.bountiesContainer.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
     bountiesPanel.appendChild(bountiesHead);
     bountiesPanel.appendChild(this.bountiesContainer);
 
@@ -578,10 +705,38 @@ export class TitleScreen {
     this.root.appendChild(hub);
     document.body.appendChild(this.root);
     document.body.appendChild(this.rulesModal);
+    document.body.appendChild(this.bountiesModal);
 
     this.shop.subscribe(() => this.refreshData());
     this.refreshData();
     this.startMiniPreviewLoop();
+  }
+
+  private buildMobileBountiesModal(): HTMLDivElement {
+    const modal = document.createElement('div');
+    modal.className = 'rd-modal-backdrop rd-hidden';
+    const box = document.createElement('div');
+    box.className = 'rd-modal-box';
+    box.style.height = 'auto';
+    box.style.maxWidth = '420px';
+
+    const head = document.createElement('div');
+    head.className = 'rd-panel-head';
+    head.innerHTML = '<span>ARCADE BOUNTIES</span>';
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'rd-mini-btn';
+    closeBtn.textContent = 'CLOSE';
+    closeBtn.addEventListener('click', () => modal.classList.add('rd-hidden'));
+    head.appendChild(closeBtn);
+
+    this.drawerBountiesContainer = document.createElement('div');
+    this.drawerBountiesContainer.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
+
+    box.appendChild(head);
+    box.appendChild(this.drawerBountiesContainer);
+    modal.appendChild(box);
+    return modal;
   }
 
   private buildMixerPopover(): HTMLDivElement {
@@ -590,9 +745,7 @@ export class TitleScreen {
 
     const makeSlider = (label: string, initial: number, onChange: (v: number) => void) => {
       const wrap = document.createElement('label');
-      wrap.style.display = 'flex';
-      wrap.style.flexDirection = 'column';
-      wrap.style.gap = '3px';
+      wrap.style.cssText = 'display:flex;flex-direction:column;gap:3px;';
       wrap.textContent = label;
       const input = document.createElement('input');
       input.type = 'range';
@@ -624,13 +777,14 @@ export class TitleScreen {
     modal.className = 'rd-modal-backdrop rd-hidden';
     const box = document.createElement('div');
     box.className = 'rd-modal-box';
+    box.style.height = 'auto';
     box.style.maxWidth = '540px';
     box.innerHTML = `
-      <div class="rd-panel-head" style="font-size:24px;">
+      <div class="rd-panel-head" style="font-size:22px;">
         <span>HOW TO PLAY RICOCHET DUEL</span>
         <button type="button" id="rd-rules-close" class="rd-mini-btn">CLOSE</button>
       </div>
-      <div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.55;color:#D5DCEB;">
+      <div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.5;color:#D5DCEB;overflow-y:auto;">
         <p><strong style="color:#00E5FF;">MOVE & AIM:</strong> WASD + Hold LMB/F (or Dual-Stick on Mobile). Release to fire.</p>
         <p><strong style="color:#FFB800;">BANK = OVERCHARGE:</strong> Direct hits deal 25 DMG. 1-bounce shots turn Amber (40 DMG) and 2+ bounces deal 60 DMG!</p>
         <p><strong style="color:#FFFFFF;">DASH = PARRY:</strong> Space / G / RMB dashes. First 0.11s reflects incoming shots back at 1.45x speed & +50% DMG.</p>
@@ -651,18 +805,17 @@ export class TitleScreen {
         if (ctx) {
           const t = now / 1000;
           const eq = this.shop.getEquipped();
-          ctx.clearRect(0, 0, 140, 56);
+          ctx.clearRect(0, 0, 132, 52);
           ctx.fillStyle = '#090A0E';
-          ctx.fillRect(0, 0, 140, 56);
-          // Draw trail behind puck
+          ctx.fillRect(0, 0, 132, 52);
           const trailPts = [];
           for (let i = 0; i < 6; i++) {
-            trailPts.push({ x: 22 + i * 14, y: 28 + Math.sin(t * 4 + i * 0.5) * 3 });
+            trailPts.push({ x: 20 + i * 13, y: 26 + Math.sin(t * 4 + i * 0.5) * 3 });
           }
           paintBulletTrail(ctx, eq.trail, trailPts, '#FFB800', 5, true, t);
           ctx.save();
-          ctx.translate(106, 28);
-          paintPuckSkin(ctx, eq.skin, 16, '#00E5FF', false, t, 1);
+          ctx.translate(100, 26);
+          paintPuckSkin(ctx, eq.skin, 15, '#00E5FF', false, t, 1);
           ctx.restore();
         }
       }
@@ -671,20 +824,8 @@ export class TitleScreen {
     this.miniAnimId = requestAnimationFrame(tick);
   }
 
-  public refreshData(): void {
-    this.shardsLabel.textContent = `◆ ${this.shop.getShards()}`;
-    this.streakLabel.textContent = `STREAK: ${this.shop.getCurrentStreak()} · BEST: ${this.shop.getBestStreak()}`;
-    this.shopDot.style.display = this.shop.canAffordAnyLocked() ? 'block' : 'none';
-
-    const eq = this.shop.getEquipped();
-    const trialTag = this.shop.isMythicTrialActive() ? ' (MYTHIC TRIAL)' : '';
-    this.loadoutText.innerHTML = `
-      <div>SKIN: <span style="color:#00E5FF;">${COSMETIC_MAP[eq.skin].name}${trialTag}</span></div>
-      <div>TRAIL: <span style="color:#FFB800;">${COSMETIC_MAP[eq.trail].name}</span></div>
-      <div>FX: <span style="color:#FF2E63;">${COSMETIC_MAP[eq.killFx].name} / ${COSMETIC_MAP[eq.parryFx].name}</span></div>
-    `;
-
-    this.bountiesContainer.innerHTML = '';
+  private renderBountyRows(container: HTMLDivElement): void {
+    container.innerHTML = '';
     for (const b of this.shop.getBounties()) {
       const row = document.createElement('div');
       row.className = 'rd-bounty-item';
@@ -717,8 +858,25 @@ export class TitleScreen {
         rew.textContent = `+${b.reward}◆`;
         row.appendChild(rew);
       }
-      this.bountiesContainer.appendChild(row);
+      container.appendChild(row);
     }
+  }
+
+  public refreshData(): void {
+    this.shardsLabel.textContent = `◆ ${this.shop.getShards()}`;
+    this.streakLabel.textContent = `STREAK: ${this.shop.getCurrentStreak()} · BEST: ${this.shop.getBestStreak()}`;
+    this.shopDot.style.display = this.shop.canAffordAnyLocked() ? 'block' : 'none';
+
+    const eq = this.shop.getEquipped();
+    const trialTag = this.shop.isMythicTrialActive() ? ' (MYTHIC TRIAL)' : '';
+    this.loadoutText.innerHTML = `
+      <div>SKIN: <span style="color:#00E5FF;">${COSMETIC_MAP[eq.skin].name}${trialTag}</span></div>
+      <div>TRAIL: <span style="color:#FFB800;">${COSMETIC_MAP[eq.trail].name}</span></div>
+      <div>FX: <span style="color:#FF2E63;">${COSMETIC_MAP[eq.killFx].name} / ${COSMETIC_MAP[eq.parryFx].name}</span></div>
+    `;
+
+    this.renderBountyRows(this.bountiesContainer);
+    this.renderBountyRows(this.drawerBountiesContainer);
   }
 
   private refreshTierPills(): void {
@@ -738,6 +896,7 @@ export class TitleScreen {
 
   public hide(): void {
     this.mixerPopover.classList.add('rd-hidden');
+    this.bountiesModal.classList.add('rd-hidden');
     this.root.classList.add('rd-hidden');
   }
 
@@ -755,13 +914,18 @@ export class ShopModal {
   private shop: ShopStateManager;
   private store: PurchaseProvider;
   private activeCategory: CosmeticCategory = 'skin';
-  private previewId: CosmeticId = 'skin_default';
+  private selectedItemId: CosmeticId = 'skin_default';
+  private confirmBuyId: CosmeticId | null = null;
+  private confirmTimer: number | null = null;
 
   private shardsLabel!: HTMLSpanElement;
   private tabsRow!: HTMLDivElement;
   private grid!: HTMLDivElement;
   private previewCanvas!: HTMLCanvasElement;
   private previewLabel!: HTMLDivElement;
+  private actionBtn!: HTMLButtonElement;
+  private secondaryAdBtn!: HTMLButtonElement;
+
   private previewFx = new FxManager();
   private animId = 0;
   private fxLoopTimer = 0;
@@ -783,12 +947,11 @@ export class ShopModal {
     const box = document.createElement('div');
     box.className = 'rd-modal-box';
 
-    // Header
     const head = document.createElement('div');
     head.className = 'rd-panel-head';
-    head.style.fontSize = '24px';
+    head.style.fontSize = 'clamp(18px, 3vw, 24px)';
     const title = document.createElement('span');
-    title.textContent = 'COSMETICS LOCKER & SHOP';
+    title.textContent = 'COSMETICS SHOP';
     this.shardsLabel = document.createElement('span');
     this.shardsLabel.style.color = '#FFB800';
     const closeBtn = document.createElement('button');
@@ -797,6 +960,7 @@ export class ShopModal {
     closeBtn.textContent = 'CLOSE';
     closeBtn.addEventListener('click', () => {
       void audioManager.playSfx('ui_click');
+      this.resetConfirm();
       this.hide();
       this.onCloseCallback?.();
     });
@@ -804,49 +968,66 @@ export class ShopModal {
     head.appendChild(this.shardsLabel);
     head.appendChild(closeBtn);
 
-    // Category Tabs
-    this.tabsRow = document.createElement('div');
-    this.tabsRow.className = 'rd-tier-row';
-    this.tabsRow.style.justifyContent = 'flex-start';
-
-    // Body: Live Preview + Item Grid
     const body = document.createElement('div');
     body.className = 'rd-shop-body';
 
+    // Left / Top Preview + Dedicated Action Button
     const previewCol = document.createElement('div');
-    previewCol.className = 'rd-card-panel';
-    previewCol.style.alignItems = 'center';
+    previewCol.className = 'rd-shop-preview-col';
+
     this.previewCanvas = document.createElement('canvas');
-    this.previewCanvas.width = 200;
-    this.previewCanvas.height = 170;
-    this.previewCanvas.style.cssText = 'background:#090A0E;border:2px solid #232838;';
+    this.previewCanvas.width = 180;
+    this.previewCanvas.height = 132;
+    this.previewCanvas.style.cssText =
+      'background:#090A0E;border:2px solid #232838;max-width:100%;height:auto;';
+
     this.previewLabel = document.createElement('div');
     this.previewLabel.style.cssText =
-      'font-family:var(--font-game);font-size:16px;color:#F3F4F8;text-align:center;';
-    previewCol.appendChild(this.previewCanvas);
-    previewCol.appendChild(this.previewLabel);
+      'font-family:var(--font-game);font-size:clamp(15px,2.2vw,19px);color:#F3F4F8;text-align:center;';
 
-    this.grid = document.createElement('div');
-    this.grid.className = 'rd-shop-grid';
+    this.actionBtn = document.createElement('button');
+    this.actionBtn.type = 'button';
+    this.actionBtn.className = 'rd-shop-action-btn';
+    this.actionBtn.addEventListener('click', () => this.handleActionClick());
 
-    body.appendChild(previewCol);
-    body.appendChild(this.grid);
-
-    // Footer: Rewarded Ad + Mythic Trial + Dev Shards shortcut
-    const footer = document.createElement('div');
-    footer.className = 'rd-btn-row';
-    footer.style.justifyContent = 'space-between';
-
-    const adBtn = document.createElement('button');
-    adBtn.type = 'button';
-    adBtn.className = 'rd-mini-btn rd-mini-btn--claim';
-    adBtn.textContent = 'FREE +100 ◆ (WATCH AD)';
-    adBtn.addEventListener('click', () => {
+    this.secondaryAdBtn = document.createElement('button');
+    this.secondaryAdBtn.type = 'button';
+    this.secondaryAdBtn.className = 'rd-mini-btn rd-mini-btn--claim';
+    this.secondaryAdBtn.style.width = '100%';
+    this.secondaryAdBtn.textContent = '+100 ◆ FREE (AD)';
+    this.secondaryAdBtn.addEventListener('click', () => {
       this.store.requestRewardedAd('shards_100', () => {
         void audioManager.playSfx('shop_buy');
         this.render();
       });
     });
+
+    previewCol.appendChild(this.previewCanvas);
+    previewCol.appendChild(this.previewLabel);
+    previewCol.appendChild(this.actionBtn);
+    previewCol.appendChild(this.secondaryAdBtn);
+
+    // Right / Bottom Tabs + Scrollable Grid
+    const rightCol = document.createElement('div');
+    rightCol.className = 'rd-shop-right-col';
+
+    this.tabsRow = document.createElement('div');
+    this.tabsRow.className = 'rd-tier-row';
+    this.tabsRow.style.justifyContent = 'flex-start';
+
+    this.grid = document.createElement('div');
+    this.grid.className = 'rd-shop-grid';
+
+    rightCol.appendChild(this.tabsRow);
+    rightCol.appendChild(this.grid);
+
+    body.appendChild(previewCol);
+    body.appendChild(rightCol);
+
+    // Footer: Mythic Trial + Dev Shards shortcut
+    const footer = document.createElement('div');
+    footer.className = 'rd-btn-row';
+    footer.style.justifyContent = 'space-between';
 
     const trialBtn = document.createElement('button');
     trialBtn.type = 'button';
@@ -873,12 +1054,10 @@ export class ShopModal {
       this.render();
     });
 
-    footer.appendChild(adBtn);
     footer.appendChild(trialBtn);
     footer.appendChild(devBtn);
 
     box.appendChild(head);
-    box.appendChild(this.tabsRow);
     box.appendChild(body);
     box.appendChild(footer);
     this.root.appendChild(box);
@@ -890,8 +1069,98 @@ export class ShopModal {
     this.startPreviewLoop();
   }
 
+  private resetConfirm(): void {
+    this.confirmBuyId = null;
+    if (this.confirmTimer !== null) {
+      window.clearTimeout(this.confirmTimer);
+      this.confirmTimer = null;
+    }
+  }
+
+  private handleActionClick(): void {
+    const def = COSMETIC_MAP[this.selectedItemId];
+    const unlocked = this.shop.isUnlocked(def.id);
+    const eq = this.shop.getBaseEquipped();
+    const isEquipped =
+      eq.skin === def.id ||
+      eq.trail === def.id ||
+      eq.killFx === def.id ||
+      eq.parryFx === def.id;
+
+    if (isEquipped) return;
+
+    if (unlocked) {
+      this.shop.buyOrEquip(def.id);
+      void audioManager.playSfx('ui_click');
+      this.render();
+      return;
+    }
+
+    if (this.shop.getShards() < def.price) {
+      return;
+    }
+
+    // Two-step Buy Confirmation (3-second window)
+    if (this.confirmBuyId !== def.id) {
+      this.resetConfirm();
+      this.confirmBuyId = def.id;
+      void audioManager.playSfx('ui_click');
+      this.confirmTimer = window.setTimeout(() => {
+        this.confirmBuyId = null;
+        this.confirmTimer = null;
+        if (this.isVisible()) this.render();
+      }, 3000);
+      this.render();
+      return;
+    }
+
+    this.resetConfirm();
+    const res = this.shop.buyOrEquip(def.id);
+    if (res === 'bought') {
+      void audioManager.playSfx('shop_buy');
+    }
+    this.render();
+  }
+
+  private renderActionButton(): void {
+    const def = COSMETIC_MAP[this.selectedItemId];
+    const unlocked = this.shop.isUnlocked(def.id);
+    const shards = this.shop.getShards();
+    const eq = this.shop.getBaseEquipped();
+    const isEquipped =
+      eq.skin === def.id ||
+      eq.trail === def.id ||
+      eq.killFx === def.id ||
+      eq.parryFx === def.id;
+
+    this.actionBtn.disabled = false;
+    this.secondaryAdBtn.style.display = 'none';
+
+    if (isEquipped) {
+      this.actionBtn.className = 'rd-shop-action-btn rd-shop-action-btn--equipped';
+      this.actionBtn.textContent = 'EQUIPPED ✓';
+      this.actionBtn.disabled = true;
+    } else if (unlocked) {
+      this.actionBtn.className = 'rd-shop-action-btn rd-shop-action-btn--equip';
+      this.actionBtn.textContent = 'EQUIP';
+    } else if (shards >= def.price) {
+      if (this.confirmBuyId === def.id) {
+        this.actionBtn.className = 'rd-shop-action-btn rd-shop-action-btn--confirm';
+        this.actionBtn.textContent = `CONFIRM BUY? ${def.price} ◆`;
+      } else {
+        this.actionBtn.className = 'rd-shop-action-btn rd-shop-action-btn--buy';
+        this.actionBtn.textContent = `BUY — ${def.price} ◆`;
+      }
+    } else {
+      this.actionBtn.className = 'rd-shop-action-btn rd-shop-action-btn--locked';
+      this.actionBtn.textContent = `NEED ${def.price} ◆ (HAVE ${shards} ◆)`;
+      this.actionBtn.disabled = true;
+      this.secondaryAdBtn.style.display = 'block';
+    }
+  }
+
   private render(): void {
-    this.shardsLabel.textContent = `◆ ${this.shop.getShards()}${this.shop.isMythicTrialActive() ? ' · MYTHIC TRIAL' : ''}`;
+    this.shardsLabel.textContent = `◆ ${this.shop.getShards()}${this.shop.isMythicTrialActive() ? ' · TRIAL' : ''}`;
     const eq = this.shop.getBaseEquipped();
 
     this.tabsRow.innerHTML = '';
@@ -902,9 +1171,11 @@ export class ShopModal {
       btn.textContent = tab.label;
       btn.addEventListener('click', () => {
         void audioManager.playSfx('ui_click');
+        this.resetConfirm();
         this.activeCategory = tab.id;
         const first = COSMETIC_CATALOG.find((c) => c.category === tab.id);
-        if (first) this.previewId = first.id;
+        if (first) this.selectedItemId = first.id;
+        this.fxLoopTimer = 2.0; // Trigger preview animation right away
         this.render();
       });
       this.tabsRow.appendChild(btn);
@@ -921,37 +1192,34 @@ export class ShopModal {
         eq.parryFx === item.id;
 
       const card = document.createElement('div');
-      card.className = `rd-shop-card ${isEquipped ? 'rd-shop-card--equipped' : ''} ${this.previewId === item.id ? 'rd-shop-card--selected' : ''}`;
-      card.addEventListener('mouseenter', () => {
-        this.previewId = item.id;
-        this.previewLabel.textContent = item.name;
-      });
+      card.className = `rd-shop-card ${isEquipped ? 'rd-shop-card--equipped' : ''} ${this.selectedItemId === item.id ? 'rd-shop-card--selected' : ''}`;
       card.addEventListener('click', () => {
-        this.previewId = item.id;
-        const res = this.shop.buyOrEquip(item.id);
-        if (res === 'bought') {
-          void audioManager.playSfx('shop_buy');
-        } else if (res === 'equipped') {
+        // SELECT & PREVIEW ONLY — never deducts Shards
+        if (this.selectedItemId !== item.id) {
+          this.resetConfirm();
+          this.selectedItemId = item.id;
+          this.fxLoopTimer = 2.0;
           void audioManager.playSfx('ui_click');
+          this.render();
         }
-        this.render();
       });
 
       const statusText = isEquipped
         ? '<span style="color:#2EE59D;">EQUIPPED</span>'
         : unlocked
-          ? '<span style="color:#00E5FF;">OWNED · EQUIP</span>'
+          ? '<span style="color:#00E5FF;">OWNED</span>'
           : `<span style="color:${this.shop.getShards() >= item.price ? '#FFB800' : '#FF3B30'};">${item.price} ◆</span>`;
 
       card.innerHTML = `
-        <div style="font-family:var(--font-game);font-size:17px;color:#F3F4F8;">${item.name}</div>
-        <div style="font-family:system-ui,sans-serif;font-size:12px;color:#9BA4B8;">${item.description}</div>
-        <div style="font-family:var(--font-menu-solid);font-size:16px;">${statusText}</div>
+        <div style="font-family:var(--font-game);font-size:15px;color:#F3F4F8;">${item.name}</div>
+        <div style="font-family:system-ui,sans-serif;font-size:11px;color:#9BA4B8;">${item.description}</div>
+        <div style="font-family:var(--font-menu-solid);font-size:15px;">${statusText}</div>
       `;
       this.grid.appendChild(card);
     }
 
-    this.previewLabel.textContent = COSMETIC_MAP[this.previewId].name;
+    this.previewLabel.textContent = COSMETIC_MAP[this.selectedItemId].name;
+    this.renderActionButton();
   }
 
   private startPreviewLoop(): void {
@@ -965,52 +1233,61 @@ export class ShopModal {
         if (ctx) {
           const t = now / 1000;
           this.fxLoopTimer += dt;
-          ctx.clearRect(0, 0, 200, 170);
+          ctx.clearRect(0, 0, 180, 132);
           ctx.fillStyle = '#090A0E';
-          ctx.fillRect(0, 0, 200, 170);
+          ctx.fillRect(0, 0, 180, 132);
 
           const eq = this.shop.getEquipped();
-          const def: CosmeticDef = COSMETIC_MAP[this.previewId];
+          const def: CosmeticDef = COSMETIC_MAP[this.selectedItemId];
 
           if (def.category === 'skin') {
             ctx.save();
-            ctx.translate(100 + Math.sin(t * 2) * 28, 85);
-            paintPuckSkin(ctx, def.id as SkinId, 28, '#00E5FF', false, t, 1);
+            ctx.translate(90 + Math.sin(t * 2) * 24, 66);
+            paintPuckSkin(ctx, def.id as SkinId, 24, '#00E5FF', false, t, 1);
             ctx.restore();
           } else if (def.category === 'trail') {
-            const bx = ((t * 140) % 200);
+            const bx = (t * 130) % 180;
             const pts = [];
             for (let i = 0; i < 8; i++) {
-              pts.push({ x: bx - (7 - i) * 12, y: 85 + Math.sin(t * 5 + i * 0.4) * 10 });
+              pts.push({ x: bx - (7 - i) * 11, y: 66 + Math.sin(t * 5 + i * 0.4) * 9 });
             }
-            paintBulletTrail(ctx, def.id as TrailId, pts, '#FFB800', 7, true, t);
+            paintBulletTrail(ctx, def.id as TrailId, pts, '#FFB800', 6, true, t);
             ctx.fillStyle = '#FFB800';
             ctx.beginPath();
-            ctx.arc(bx, 85 + Math.sin(t * 5 + 2.8) * 10, 7, 0, Math.PI * 2);
+            ctx.arc(bx, 66 + Math.sin(t * 5 + 2.8) * 9, 6, 0, Math.PI * 2);
             ctx.fill();
           } else if (def.category === 'killFx') {
-            if (this.fxLoopTimer >= 1.2) {
+            if (this.fxLoopTimer >= 1.35) {
               this.fxLoopTimer = 0;
-              triggerKillFx(this.previewFx, def.id as KillFxId, 100, 85, '#FF2E63');
+              this.previewFx.deathMorphs = [
+                createDeathMorphEffect(90, 66, 20, '#FF2E63', eq.skin, def.id as KillFxId, 0),
+              ];
+              triggerKillFx(this.previewFx, def.id as KillFxId, 90, 66, '#FF2E63');
             }
-            ctx.save();
-            ctx.translate(100, 85);
-            paintPuckSkin(ctx, eq.skin, 18, '#FF2E63', false, t, -1);
-            ctx.restore();
+            if (this.previewFx.deathMorphs.length === 0) {
+              ctx.save();
+              ctx.translate(90, 66);
+              paintPuckSkin(ctx, eq.skin, 18, '#FF2E63', false, t, -1);
+              ctx.restore();
+            } else {
+              for (const dm of this.previewFx.deathMorphs) {
+                paintDeathMorph(ctx, dm);
+              }
+            }
           } else if (def.category === 'parryFx') {
             if (this.fxLoopTimer >= 1.1) {
               this.fxLoopTimer = 0;
-              triggerParryFx(this.previewFx, def.id as ParryFxId, 100, 85);
+              triggerParryFx(this.previewFx, def.id as ParryFxId, 90, 66);
             }
             ctx.save();
-            ctx.translate(100, 85);
-            paintPuckSkin(ctx, eq.skin, 20, '#00E5FF', false, t, 1);
+            ctx.translate(90, 66);
+            paintPuckSkin(ctx, eq.skin, 18, '#00E5FF', false, t, 1);
             ctx.restore();
           }
 
           this.previewFx.update(dt, [
-            { id: 0, hp: 100, alive: true, dashTimer: 0, reloadTimer: 0, x: 100, y: 85, radius: 20 } as never,
-            { id: 1, hp: 100, alive: true, dashTimer: 0, reloadTimer: 0, x: 100, y: 85, radius: 20 } as never,
+            { id: 0, hp: 100, alive: true, dashTimer: 0, reloadTimer: 0, x: 90, y: 66, radius: 18 } as never,
+            { id: 1, hp: 100, alive: true, dashTimer: 0, reloadTimer: 0, x: 90, y: 66, radius: 18 } as never,
           ]);
           this.drawPreviewFx(ctx);
         }
@@ -1027,7 +1304,7 @@ export class ShopModal {
       ctx.strokeStyle = r.color;
       ctx.lineWidth = r.lineWidth;
       ctx.beginPath();
-      ctx.arc(r.x, r.y, r.radius * 0.75, 0, Math.PI * 2);
+      ctx.arc(r.x, r.y, r.radius * 0.7, 0, Math.PI * 2);
       ctx.stroke();
     }
     for (const p of this.previewFx.particles) {
@@ -1040,11 +1317,14 @@ export class ShopModal {
   }
 
   public show(): void {
+    this.resetConfirm();
+    this.fxLoopTimer = 2.0;
     this.render();
     this.root.classList.remove('rd-hidden');
   }
 
   public hide(): void {
+    this.resetConfirm();
     this.root.classList.add('rd-hidden');
   }
 

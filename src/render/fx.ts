@@ -1,6 +1,11 @@
 import type { Player, SimEvent } from '../sim/types';
 import type { EquippedLoadout } from '../ui/shopState';
-import { triggerKillFx, triggerParryFx } from './cosmetics';
+import {
+  createDeathMorphEffect,
+  type DeathMorphEffect,
+  triggerKillFx,
+  triggerParryFx,
+} from './cosmetics';
 
 export interface Particle {
   active: boolean;
@@ -67,6 +72,7 @@ export class FxManager {
   public rings: RingEffect[] = [];
   public muzzleFlashes: MuzzleFlash[] = [];
   public dashAfterimages: DashAfterimage[] = [];
+  public deathMorphs: DeathMorphEffect[] = [];
   public bulletTrails = new Map<number, TrailPoint[]>();
 
   // Delayed white damage-drain trail HP per player
@@ -117,6 +123,7 @@ export class FxManager {
     this.rings = [];
     this.muzzleFlashes = [];
     this.dashAfterimages = [];
+    this.deathMorphs = [];
     this.recoilTimer = [0, 0];
     this.reloadReadyPulse = [0, 0];
     this.prevReloadTimer = [0, 0];
@@ -309,14 +316,23 @@ export class FxManager {
           const victimColor = ev.victimId === 0 ? '#00E5FF' : '#FF2E63';
           this.hitstopTimer = Math.max(this.hitstopTimer, 0.09);
           this.invertFrames = 2;
-          this.addShake(5.0, 0.18);
-          triggerKillFx(
-            this,
-            loadouts?.[ev.killerId].killFx ?? 'kill_shard',
-            ev.x,
-            ev.y,
-            victimColor,
+          this.addShake(4.8, 0.18);
+          const killerLoadout = loadouts?.[ev.killerId];
+          const victimLoadout = loadouts?.[ev.victimId];
+          const killFxId = killerLoadout?.killFx ?? 'kill_shard';
+          const victimSkinId = victimLoadout?.skin ?? 'skin_default';
+          this.deathMorphs.push(
+            createDeathMorphEffect(
+              ev.x,
+              ev.y,
+              20,
+              victimColor,
+              victimSkinId,
+              killFxId,
+              ev.impactAngle,
+            ),
           );
+          triggerKillFx(this, killFxId, ev.x, ev.y, victimColor);
           this.spawnPopup(ev.x, ev.y - 36, 'KO!', '#FFFFFF', 1.5, 1.0);
           break;
         }
@@ -393,6 +409,13 @@ export class FxManager {
       this.dashAfterimages[i].life -= dt;
       if (this.dashAfterimages[i].life <= 0) {
         this.dashAfterimages.splice(i, 1);
+      }
+    }
+
+    for (let i = this.deathMorphs.length - 1; i >= 0; i--) {
+      this.deathMorphs[i].age += dt;
+      if (this.deathMorphs[i].age >= this.deathMorphs[i].duration) {
+        this.deathMorphs.splice(i, 1);
       }
     }
 

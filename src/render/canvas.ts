@@ -3,7 +3,7 @@ import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../sim/maps';
 import { computeAimPreview } from '../sim/physics';
 import type { Bullet, CardTag, GameState, Player } from '../sim/types';
 import type { EquippedLoadout } from '../ui/shopState';
-import { paintBulletTrail, paintPuckSkin } from './cosmetics';
+import { paintBulletTrail, paintDeathMorph, paintPuckSkin } from './cosmetics';
 import { FONT_CARD, FONT_GAME, FONT_MENU, FONT_UI_BODY } from './fonts';
 import type { FxManager } from './fx';
 import { renderTouchOverlay, type TouchOverlayState } from './touchOverlay';
@@ -168,6 +168,18 @@ export class GameRenderer {
       isPortrait,
       safeArea,
     };
+
+    this.draftCardRects = isPortrait
+      ? [
+          { x: 80, y: 224, w: 1120, h: 140 },
+          { x: 80, y: 380, w: 1120, h: 140 },
+          { x: 80, y: 536, w: 1120, h: 140 },
+        ]
+      : [
+          { x: 145, y: 245, w: 305, h: 310 },
+          { x: 487, y: 245, w: 305, h: 310 },
+          { x: 829, y: 245, w: 305, h: 310 },
+        ];
   }
 
   public clientToLogical(clientX: number, clientY: number): { x: number; y: number } {
@@ -242,6 +254,9 @@ export class GameRenderer {
     this.drawBulletTrails(ctx, state, fx, renderOpts.loadouts);
     this.drawBullets(ctx, state);
     this.drawPlayers(ctx, state, fx, renderOpts.loadouts);
+    for (const dm of fx.deathMorphs) {
+      paintDeathMorph(ctx, dm);
+    }
     this.drawMuzzleFlashes(ctx, fx);
     this.drawFx(ctx, fx);
     this.drawSuddenDeathBorder(ctx, state, fx);
@@ -1218,7 +1233,8 @@ export class GameRenderer {
     ctx.fillStyle = PALETTE.amber;
     ctx.fillRect(barX, 204, barW * Math.max(0, Math.min(1, state.draftTimer / 6.0)), 10);
 
-    // 3 Large High-Contrast Cards
+    // 3 Large High-Contrast Cards (3-row stacked on Portrait, 3-col on Landscape)
+    const portrait = this.transform.isPortrait;
     for (let i = 0; i < state.draftChoices.length && i < this.draftCardRects.length; i++) {
       const cardId = state.draftChoices[i];
       const def = CARD_MAP[cardId];
@@ -1237,35 +1253,60 @@ export class GameRenderer {
       ctx.lineWidth = 3;
       ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
 
-      // Tag pill
-      ctx.fillStyle = tagColor;
-      ctx.fillRect(rect.x + 18, rect.y + 18, 128, 30);
-      ctx.font = `900 18px ${FONT_UI_BODY}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = PALETTE.bgOuter;
-      ctx.fillText(def.tag, rect.x + 82, rect.y + 33);
+      if (portrait) {
+        // Horizontal row layout for portrait readability
+        ctx.fillStyle = tagColor;
+        ctx.fillRect(rect.x + 18, rect.y + 18, 150, 34);
+        ctx.font = `900 20px ${FONT_UI_BODY}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.bgOuter;
+        ctx.fillText(def.tag, rect.x + 93, rect.y + 35);
 
-      // Keybind badge [1] [2] [3]
-      ctx.fillStyle = '#232838';
-      ctx.fillRect(rect.x + rect.w - 54, rect.y + 18, 36, 30);
-      ctx.fillStyle = PALETTE.white;
-      ctx.fillText(`${i + 1}`, rect.x + rect.w - 36, rect.y + 33);
+        ctx.font = `400 32px ${FONT_CARD}`;
+        ctx.textAlign = 'left';
+        this.drawChromaticGlitchText(ctx, def.name, rect.x + 190, rect.y + 36, PALETTE.white);
 
-      // Card Name in FONT_CARD with dual cyan/pink chromatic offset
-      ctx.font = `400 24px ${FONT_CARD}`;
-      ctx.textAlign = 'left';
-      this.drawChromaticGlitchText(ctx, def.name, rect.x + 20, rect.y + 92, PALETTE.white);
+        ctx.font = `800 22px ${FONT_UI_BODY}`;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fillText(`STACK ${stacks + 1}/${def.maxStacks}`, rect.x + rect.w - 22, rect.y + 35);
 
-      // Stack indicator
-      ctx.font = `800 18px ${FONT_UI_BODY}`;
-      ctx.fillStyle = PALETTE.amber;
-      ctx.fillText(`STACK ${stacks + 1} / ${def.maxStacks}`, rect.x + 20, rect.y + 128);
+        ctx.font = `700 26px ${FONT_UI_BODY}`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#D5DCEB';
+        ctx.fillText(def.description, rect.x + 18, rect.y + 98);
+      } else {
+        // Tag pill
+        ctx.fillStyle = tagColor;
+        ctx.fillRect(rect.x + 18, rect.y + 18, 128, 30);
+        ctx.font = `900 18px ${FONT_UI_BODY}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PALETTE.bgOuter;
+        ctx.fillText(def.tag, rect.x + 82, rect.y + 33);
 
-      // Crisp 1-line description (>= 20px)
-      ctx.font = `700 20px ${FONT_UI_BODY}`;
-      ctx.fillStyle = '#D5DCEB';
-      this.drawWrappedText(ctx, def.description, rect.x + 20, rect.y + 172, rect.w - 40, 28);
+        // Keybind badge [1] [2] [3]
+        ctx.fillStyle = '#232838';
+        ctx.fillRect(rect.x + rect.w - 54, rect.y + 18, 36, 30);
+        ctx.fillStyle = PALETTE.white;
+        ctx.fillText(`${i + 1}`, rect.x + rect.w - 36, rect.y + 33);
+
+        // Card Name in FONT_CARD with dual cyan/pink chromatic offset
+        ctx.font = `400 24px ${FONT_CARD}`;
+        ctx.textAlign = 'left';
+        this.drawChromaticGlitchText(ctx, def.name, rect.x + 20, rect.y + 92, PALETTE.white);
+
+        // Stack indicator
+        ctx.font = `800 18px ${FONT_UI_BODY}`;
+        ctx.fillStyle = PALETTE.amber;
+        ctx.fillText(`STACK ${stacks + 1} / ${def.maxStacks}`, rect.x + 20, rect.y + 128);
+
+        // Crisp 1-line description (>= 20px)
+        ctx.font = `700 20px ${FONT_UI_BODY}`;
+        ctx.fillStyle = '#D5DCEB';
+        this.drawWrappedText(ctx, def.description, rect.x + 20, rect.y + 172, rect.w - 40, 28);
+      }
     }
 
     ctx.restore();

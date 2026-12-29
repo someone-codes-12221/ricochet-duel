@@ -34,7 +34,8 @@ export const BASE_RELOAD_TIME = 0.55;
 export const BASE_MAX_BOUNCES = 3;
 export const MAX_ACTIVE_BULLETS = 28;
 
-export const ROUND_OVER_DELAY = 1.4;
+export const ROUND_KO_DELAY = 0.65;
+export const ROUND_OVER_DELAY = 0.95;
 export const DRAFT_DURATION = 6.0;
 export const ROUNDS_TO_WIN = 5;
 export const SUDDEN_DEATH_TIME = 25.0;
@@ -434,6 +435,7 @@ function applyDamageToPlayer(
   bounces: number,
   parried: boolean,
   selfDamage: boolean,
+  impactAngle = 0,
 ): void {
   const prevHp = target.hp;
   const newHp = prevHp - damage;
@@ -498,25 +500,14 @@ function applyDamageToPlayer(
       killerId: winnerId,
       x: target.x,
       y: target.y,
+      impactAngle,
     });
 
     if (state.phase === 'PLAYING') {
       state.players[winnerId].score += 1;
       state.roundWinner = winnerId;
-      state.events.push({
-        type: 'round_end',
-        winnerId,
-        round: state.round,
-      });
-
-      if (state.players[winnerId].score >= state.roundsToWin) {
-        state.phase = 'MATCH_OVER';
-        state.matchWinner = winnerId;
-        state.events.push({ type: 'match_end', winnerId });
-      } else {
-        state.phase = 'ROUND_OVER';
-        state.phaseTimer = ROUND_OVER_DELAY;
-      }
+      state.phase = 'ROUND_KO';
+      state.phaseTimer = ROUND_KO_DELAY;
     }
   }
 }
@@ -744,7 +735,18 @@ function stepBullets(state: GameState, dt: number): void {
           const selfMult = b.isBackfire ? 0.25 : 0.75;
           dmg = Math.max(1, Math.round(dmg * selfMult));
         }
-        applyDamageToPlayer(state, hitPlayer, b.ownerId, dmg, b.x, b.y, b.bounces, b.parried, selfDamage);
+        applyDamageToPlayer(
+          state,
+          hitPlayer,
+          b.ownerId,
+          dmg,
+          b.x,
+          b.y,
+          b.bounces,
+          b.parried,
+          selfDamage,
+          Math.atan2(b.vy, b.vx),
+        );
         ownerExpired.add(b.ownerId);
         alive = false;
         break;
@@ -917,6 +919,36 @@ function stepDraftPhase(
   }
 }
 
+function stepRoundKoTransition(state: GameState, dt: number): void {
+  // Slow bullets gently during the 0.65s KO morph beat
+  for (const b of state.bullets) {
+    b.vx *= Math.pow(0.08, dt);
+    b.vy *= Math.pow(0.08, dt);
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    clampAndReflectBounds(b, state.bounds);
+  }
+
+  state.phaseTimer -= dt;
+  if (state.phaseTimer > 0) return;
+
+  const winnerId = state.roundWinner ?? 0;
+  state.events.push({
+    type: 'round_end',
+    winnerId,
+    round: state.round,
+  });
+
+  if (state.players[winnerId].score >= state.roundsToWin) {
+    state.phase = 'MATCH_OVER';
+    state.matchWinner = winnerId;
+    state.events.push({ type: 'match_end', winnerId });
+  } else {
+    state.phase = 'ROUND_OVER';
+    state.phaseTimer = ROUND_OVER_DELAY;
+  }
+}
+
 export function stepSimulation(
   state: GameState,
   inputs: [PlayerInput, PlayerInput],
@@ -926,6 +958,11 @@ export function stepSimulation(
   state.tick += 1;
 
   if (state.phase === 'MATCH_OVER') {
+    return;
+  }
+
+  if (state.phase === 'ROUND_KO') {
+    stepRoundKoTransition(state, dt);
     return;
   }
 

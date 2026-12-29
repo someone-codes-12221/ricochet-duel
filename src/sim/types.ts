@@ -129,7 +129,7 @@ export interface Bullet {
   isBackfire?: boolean;
 }
 
-export type GamePhase = 'PLAYING' | 'ROUND_OVER' | 'DRAFT' | 'MATCH_OVER';
+export type GamePhase = 'PLAYING' | 'ROUND_KO' | 'ROUND_OVER' | 'DRAFT' | 'MATCH_OVER';
 
 export type SimEvent =
   | { type: 'shoot'; playerId: 0 | 1; x: number; y: number; angle: number }
@@ -159,7 +159,7 @@ export type SimEvent =
   | { type: 'pillar_break'; x: number; y: number; wallId: string }
   | { type: 'bumper_hit'; x: number; y: number }
   | { type: 'decoy_explode'; x: number; y: number; ownerId: 0 | 1 }
-  | { type: 'ko'; victimId: 0 | 1; killerId: 0 | 1; x: number; y: number }
+  | { type: 'ko'; victimId: 0 | 1; killerId: 0 | 1; x: number; y: number; impactAngle: number }
   | { type: 'bullet_expire'; x: number; y: number; bounces: number }
   | { type: 'card_pick'; playerId: 0 | 1; cardId: CardId }
   | { type: 'round_start'; round: number; mapName: string }
