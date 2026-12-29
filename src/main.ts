@@ -41,20 +41,8 @@ function dispatchAudioForEvents(events: SimEvent[]): void {
       case 'pillar_break':
         void audioManager.playSfx('pillar_break');
         break;
-      case 'boost_gate':
-        void audioManager.playSfx('overcharge');
-        break;
-      case 'chaos_warn':
-        void audioManager.playSfx('chaos_warn');
-        break;
-      case 'chaos_start':
-        void audioManager.playBgm('chaos');
-        break;
       case 'card_pick':
         void audioManager.playSfx('card_pick');
-        break;
-      case 'round_start':
-        void audioManager.playBgm('duel');
         break;
       case 'ko':
         void audioManager.playSfx('ko');

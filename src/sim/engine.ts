@@ -5,7 +5,6 @@ import {
   rollDraftChoices,
   rollSingleBonusCard,
 } from './cards';
-import { createInitialChaosState, stepChaos } from './chaos';
 import { ARENA_BOUNDS, getMapForRound } from './maps';
 import {
   castCircleWalls,
@@ -37,6 +36,7 @@ export const MAX_ACTIVE_BULLETS = 28;
 export const ROUND_OVER_DELAY = 1.4;
 export const DRAFT_DURATION = 6.0;
 export const ROUNDS_TO_WIN = 5;
+export const SUDDEN_DEATH_TIME = 25.0;
 
 function createPlayer(
   id: 0 | 1,
@@ -92,7 +92,6 @@ export function createMatchState(seed = 1337): GameState {
     bounds: { ...ARENA_BOUNDS },
     walls: map.walls,
     bumpers: map.bumpers,
-    boostGates: map.boostGates,
     decoys: [],
     players: [
       createPlayer(0, map.spawns[0].x, map.spawns[0].y, 0, 0),
@@ -105,7 +104,8 @@ export function createMatchState(seed = 1337): GameState {
     events: [{ type: 'round_start', round: 1, mapName: map.name }],
     prevFire: [false, false],
     prevDash: [false, false],
-    chaos: createInitialChaosState(),
+    suddenDeathInset: 0,
+    suddenDeathDamageTick: [0, 0],
     draftPlayerId: null,
     draftChoices: [],
     draftTimer: 0,
@@ -124,7 +124,8 @@ function startNextRound(state: GameState): void {
   state.draftTimer = 0;
   state.bullets = [];
   state.decoys = [];
-  state.chaos = createInitialChaosState();
+  state.suddenDeathInset = 0;
+  state.suddenDeathDamageTick = [0, 0];
 
   const { map, nextRngState } = getMapForRound(state.round, state.mapId, state.rngState);
   state.rngState = nextRngState;
@@ -132,7 +133,6 @@ function startNextRound(state: GameState): void {
   state.mapName = map.name;
   state.walls = map.walls;
   state.bumpers = map.bumpers;
-  state.boostGates = map.boostGates;
 
   const p0 = state.players[0];
   const p1 = state.players[1];
@@ -186,8 +186,7 @@ function spawnBullet(
   const glassStacks = getCardStacks(player, 'glass_cannon');
   const phantomStacks = getCardStacks(player, 'phantom_wall');
 
-  const baseRadius = BASE_BULLET_RADIUS * (1 + 0.35 * heavyStacks);
-  const radius = state.chaos.activeEvent === 'mega_calibre' ? baseRadius * 2.2 : baseRadius;
+  const radius = BASE_BULLET_RADIUS * (1 + 0.35 * heavyStacks);
   const speed = BASE_BULLET_SPEED * (1 + 0.15 * ricochetStacks);
   const baseDamage = 25 + 15 * heavyStacks;
   const damageMultiplier = damageScale * (1 + 0.5 * glassStacks);
@@ -206,7 +205,6 @@ function spawnBullet(
     vx: dirX * speed,
     vy: dirY * speed,
     radius,
-    baseRadius,
     bounces: 0,
     maxBounces: BASE_MAX_BOUNCES + ricochetStacks * 3,
     baseDamage,
@@ -216,7 +214,6 @@ function spawnBullet(
     age: 0,
     phantomWallPending: phantomStacks > 0,
     hasSplit: false,
-    boostedGateIds: [],
   };
 
   state.bullets.push(bullet);
@@ -235,15 +232,13 @@ function updatePlayer(
 
   player.aimAngle = input.aimAngle;
 
-  const overdriveMult = state.chaos.activeEvent === 'overdrive' ? 2.0 : 1.0;
   if (player.reloadTimer > 0) {
-    player.reloadTimer = Math.max(0, player.reloadTimer - dt * overdriveMult);
+    player.reloadTimer = Math.max(0, player.reloadTimer - dt);
   }
   if (player.dashCooldown > 0) {
-    player.dashCooldown = Math.max(0, player.dashCooldown - dt * overdriveMult);
+    player.dashCooldown = Math.max(0, player.dashCooldown - dt);
   }
 
-  // Normalize movement vector
   let mx = input.moveX;
   let my = input.moveY;
   const mLen = Math.hypot(mx, my);
@@ -255,7 +250,6 @@ function updatePlayer(
     my = 0;
   }
 
-  // Trigger Dash / Parry
   if (dashPressed && player.dashCooldown <= 0 && player.dashTimer <= 0) {
     const parryStacks = getCardStacks(player, 'parry_master');
     const decoyStacks = getCardStacks(player, 'decoy_shell');
@@ -274,7 +268,6 @@ function updatePlayer(
       player.dashDirY = Math.sin(player.aimAngle);
     }
 
-    // DECOY SHELL: drop a 30-HP decoy at dash origin
     if (decoyStacks > 0) {
       const decoy: Decoy = {
         id: state.nextDecoyId++,
@@ -294,7 +287,6 @@ function updatePlayer(
       }
     }
 
-    // PHASE BLINK: instant teleport through interior walls
     if (phaseBlink) {
       const blinkDist = DASH_SPEED * DASH_DURATION;
       const targetX = player.x + player.dashDirX * blinkDist;
@@ -320,10 +312,6 @@ function updatePlayer(
     });
   }
 
-  // Movement physics (BLACK ICE drops friction by 80%)
-  const friction =
-    state.chaos.activeEvent === 'black_ice' ? PLAYER_FRICTION * 0.2 : PLAYER_FRICTION;
-
   if (player.dashTimer > 0) {
     player.dashTimer = Math.max(0, player.dashTimer - dt);
     player.vx = player.dashDirX * DASH_SPEED;
@@ -331,7 +319,7 @@ function updatePlayer(
   } else {
     const targetVx = mx * PLAYER_MOVE_SPEED;
     const targetVy = my * PLAYER_MOVE_SPEED;
-    const blend = Math.min(1, friction * dt);
+    const blend = Math.min(1, PLAYER_FRICTION * dt);
     player.vx += (targetVx - player.vx) * blend;
     player.vy += (targetVy - player.vy) * blend;
   }
@@ -352,14 +340,12 @@ function updatePlayer(
   player.x = resolved.x;
   player.y = resolved.y;
 
-  // Fire weapon (1 active shot base, reloads 0.55s*heavy after firing or immediately on bullet expiry)
   const activeOwnedBullets = state.bullets.filter((b) => b.ownerId === player.id).length;
   if (firePressed && player.reloadTimer <= 0 && activeOwnedBullets === 0) {
     const scatterStacks = getCardStacks(player, 'scatter');
     const backfireStacks = getCardStacks(player, 'backfire');
     const scatterDamageScale = Math.pow(0.75, scatterStacks);
 
-    // Primary + SCATTER fan (+2 bullets per stack at ±12°)
     spawnBullet(state, player, player.aimAngle, scatterDamageScale);
     for (let s = 1; s <= scatterStacks; s++) {
       const offset = 12 * s * (Math.PI / 180);
@@ -367,7 +353,6 @@ function updatePlayer(
       spawnBullet(state, player, player.aimAngle + offset, scatterDamageScale);
     }
 
-    // BACKFIRE: extra shot(s) directly behind
     if (backfireStacks >= 1) {
       spawnBullet(state, player, player.aimAngle + Math.PI, scatterDamageScale);
     }
@@ -401,9 +386,8 @@ function applyDamageToPlayer(
   selfDamage: boolean,
 ): void {
   const prevHp = target.hp;
-  let newHp = prevHp - damage;
+  const newHp = prevHp - damage;
 
-  // SECOND WIND: once per round, survive fatal hit at 15 HP + shockwave
   if (newHp <= 0 && getCardStacks(target, 'second_wind') > 0 && !target.secondWindUsed) {
     target.secondWindUsed = true;
     target.hp = 15;
@@ -413,7 +397,6 @@ function applyDamageToPlayer(
       x: target.x,
       y: target.y,
     });
-    // Shockwave pushes nearby bullets outward
     for (const b of state.bullets) {
       const dx = b.x - target.x;
       const dy = b.y - target.y;
@@ -440,7 +423,6 @@ function applyDamageToPlayer(
     selfDamage,
   });
 
-  // VAMPIRIC: heal attacker for 30% * stacks of bullet damage dealt (not on self-damage)
   if (!selfDamage && attackerId !== target.id && damage > 0) {
     const attacker = state.players[attackerId];
     const vampStacks = getCardStacks(attacker, 'vampiric');
@@ -489,16 +471,87 @@ function applyDamageToPlayer(
   }
 }
 
+function handleBounceReflection(
+  state: GameState,
+  b: Bullet,
+  nx: number,
+  ny: number,
+  newlySpawnedBullets: Bullet[],
+): boolean {
+  if (b.bounces >= b.maxBounces) {
+    state.events.push({
+      type: 'bullet_expire',
+      x: b.x,
+      y: b.y,
+      bounces: b.bounces,
+    });
+    return false;
+  }
+
+  const prevBounces = b.bounces;
+  b.bounces += 1;
+
+  const owner = state.players[b.ownerId];
+  const overclockStacks = getCardStacks(owner, 'overclock');
+  const ricochetStacks = getCardStacks(owner, 'ricochet_plus');
+
+  const reflected = reflectVelocity(b.vx, b.vy, nx, ny);
+  const oldSpeed = Math.hypot(reflected.x, reflected.y) || BASE_BULLET_SPEED;
+  const baseTarget =
+    BASE_BULLET_SPEED *
+    (1 + 0.15 * ricochetStacks) *
+    getSpeedMultiplierForBounces(b.bounces);
+  const overclockSpeed = oldSpeed * (1 + 0.25 * overclockStacks);
+  const newSpeed = Math.min(1800, Math.max(baseTarget, overclockSpeed));
+
+  const dirX = reflected.x / oldSpeed;
+  const dirY = reflected.y / oldSpeed;
+  b.vx = dirX * newSpeed;
+  b.vy = dirY * newSpeed;
+
+  if (overclockStacks > 0) {
+    b.bonusDamage += 10 * overclockStacks;
+  }
+
+  state.events.push({
+    type: 'bounce',
+    x: b.x,
+    y: b.y,
+    bounces: b.bounces,
+    becameOvercharged: prevBounces === 0 && b.bounces === 1,
+    becameSupercharged: prevBounces === 1 && b.bounces === 2,
+  });
+
+  // MITOSIS: split into 2 shots (±18°) on 1st bounce (70% dmg each)
+  const mitosisStacks = getCardStacks(owner, 'mitosis');
+  if (mitosisStacks > 0 && !b.hasSplit && (b.bounces === 1 || (mitosisStacks >= 2 && b.bounces === 2))) {
+    b.hasSplit = true;
+    const baseAngle = Math.atan2(b.vy, b.vx);
+    const splitOffset = 18 * (Math.PI / 180);
+
+    b.damageMultiplier *= 0.7;
+    b.vx = Math.cos(baseAngle - splitOffset) * newSpeed;
+    b.vy = Math.sin(baseAngle - splitOffset) * newSpeed;
+
+    const clone: Bullet = {
+      ...b,
+      id: state.nextBulletId++,
+      vx: Math.cos(baseAngle + splitOffset) * newSpeed,
+      vy: Math.sin(baseAngle + splitOffset) * newSpeed,
+    };
+    newlySpawnedBullets.push(clone);
+  }
+
+  return true;
+}
+
 function stepBullets(state: GameState, dt: number): void {
   const survivingBullets: Bullet[] = [];
   const newlySpawnedBullets: Bullet[] = [];
   const ownerExpired = new Set<0 | 1>();
 
-  const megaActive = state.chaos.activeEvent === 'mega_calibre';
-
   for (const b of state.bullets) {
     b.age += dt;
-    b.radius = megaActive ? b.baseRadius * 2.2 : b.baseRadius;
 
     // MAGNETIC ARC: gently home toward opponent after 1st bounce
     if (b.bounces >= 1) {
@@ -530,7 +583,6 @@ function stepBullets(state: GameState, dt: number): void {
       const dx = b.vx * remainingDt;
       const dy = b.vy * remainingDt;
 
-      // 1. Check earliest wall hit
       const wallHit = castCircleWalls(
         b.x,
         b.y,
@@ -542,7 +594,6 @@ function stepBullets(state: GameState, dt: number): void {
         skipWallId,
       );
 
-      // 2. Check earliest bumper hit
       let bestBumperT: number | null = null;
       let hitBumperIdx = -1;
       for (let i = 0; i < state.bumpers.length; i++) {
@@ -554,7 +605,6 @@ function stepBullets(state: GameState, dt: number): void {
         }
       }
 
-      // 3. Check earliest decoy hit
       let bestDecoyT: number | null = null;
       let hitDecoyIdx = -1;
       for (let i = 0; i < state.decoys.length; i++) {
@@ -567,7 +617,6 @@ function stepBullets(state: GameState, dt: number): void {
         }
       }
 
-      // 4. Check earliest player hit
       let bestPlayerT: number | null = null;
       let hitPlayer: Player | null = null;
       for (const p of state.players) {
@@ -665,7 +714,6 @@ function stepBullets(state: GameState, dt: number): void {
             y: decoy.y,
             ownerId: decoy.ownerId,
           });
-          // Explodes for 20 DMG to opponent within 115px
           const opp = state.players[decoy.ownerId === 0 ? 1 : 0];
           if (opp.alive && Math.hypot(opp.x - decoy.x, opp.y - decoy.y) <= 115 + opp.radius) {
             applyDamageToPlayer(state, opp, decoy.ownerId, 20, opp.x, opp.y, 1, false, false);
@@ -684,26 +732,24 @@ function stepBullets(state: GameState, dt: number): void {
         nx /= nLen;
         ny /= nLen;
 
-        const reflected = reflectVelocity(b.vx, b.vy, nx, ny);
-        const oldSpeed = Math.hypot(reflected.x, reflected.y) || BASE_BULLET_SPEED;
-        const newSpeed = Math.min(1800, oldSpeed * 1.35);
-        b.vx = (reflected.x / oldSpeed) * newSpeed;
-        b.vy = (reflected.y / oldSpeed) * newSpeed;
-        b.bonusDamage += 10;
         b.x = bmp.x + nx * (bmp.radius + b.radius + 1);
         b.y = bmp.y + ny * (bmp.radius + b.radius + 1);
-
         state.events.push({ type: 'bumper_hit', x: b.x, y: b.y });
+
+        if (!handleBounceReflection(state, b, nx, ny, newlySpawnedBullets)) {
+          ownerExpired.add(b.ownerId);
+          alive = false;
+          break;
+        }
         remainingDt *= 1 - bestBumperT;
         continue;
       } else if (wallHit) {
-        // PHANTOM WALL: pass straight through the 1st interior wall touched
         const isInteriorWall = wallHit.wallId !== null && !wallHit.wallId.startsWith('bound_');
         if (b.phantomWallPending && isInteriorWall) {
           b.phantomWallPending = false;
           skipWallId = wallHit.wallId;
-          b.x = wallHit.x + (dx * 0.01);
-          b.y = wallHit.y + (dy * 0.01);
+          b.x = wallHit.x + dx * 0.01;
+          b.y = wallHit.y + dy * 0.01;
           remainingDt *= 1 - wallHit.t;
           continue;
         }
@@ -711,7 +757,6 @@ function stepBullets(state: GameState, dt: number): void {
         b.x = wallHit.x + wallHit.nx * 0.5;
         b.y = wallHit.y + wallHit.ny * 0.5;
 
-        // Check destructible walls (CRACKED PILLARS)
         if (wallHit.wallId) {
           const wIdx = state.walls.findIndex((w) => w.id === wallHit.wallId);
           if (wIdx >= 0 && state.walls[wIdx].destructible && state.walls[wIdx].hp !== undefined) {
@@ -727,93 +772,12 @@ function stepBullets(state: GameState, dt: number): void {
           }
         }
 
-        if (b.bounces >= b.maxBounces) {
-          state.events.push({
-            type: 'bullet_expire',
-            x: b.x,
-            y: b.y,
-            bounces: b.bounces,
-          });
+        if (!handleBounceReflection(state, b, wallHit.nx, wallHit.ny, newlySpawnedBullets)) {
           ownerExpired.add(b.ownerId);
           alive = false;
           break;
         }
-
-        const prevBounces = b.bounces;
-        b.bounces += 1;
-
-        const owner = state.players[b.ownerId];
-        const overclockStacks = getCardStacks(owner, 'overclock');
-        const ricochetStacks = getCardStacks(owner, 'ricochet_plus');
-
-        const reflected = reflectVelocity(b.vx, b.vy, wallHit.nx, wallHit.ny);
-        const oldSpeed = Math.hypot(reflected.x, reflected.y) || BASE_BULLET_SPEED;
-        const baseTarget =
-          BASE_BULLET_SPEED *
-          (1 + 0.15 * ricochetStacks) *
-          getSpeedMultiplierForBounces(b.bounces);
-        const overclockSpeed = oldSpeed * (1 + 0.25 * overclockStacks);
-        const newSpeed = Math.min(1800, Math.max(baseTarget, overclockSpeed));
-
-        const dirX = reflected.x / oldSpeed;
-        const dirY = reflected.y / oldSpeed;
-        b.vx = dirX * newSpeed;
-        b.vy = dirY * newSpeed;
-
-        if (overclockStacks > 0) {
-          b.bonusDamage += 10 * overclockStacks;
-        }
-
-        state.events.push({
-          type: 'bounce',
-          x: b.x,
-          y: b.y,
-          bounces: b.bounces,
-          becameOvercharged: prevBounces === 0 && b.bounces === 1,
-          becameSupercharged: prevBounces === 1 && b.bounces === 2,
-        });
-
-        // MITOSIS: split into 2 shots (±18°) on 1st bounce (70% dmg each)
-        const mitosisStacks = getCardStacks(owner, 'mitosis');
-        if (mitosisStacks > 0 && !b.hasSplit && (b.bounces === 1 || (mitosisStacks >= 2 && b.bounces === 2))) {
-          b.hasSplit = true;
-          const baseAngle = Math.atan2(b.vy, b.vx);
-          const splitOffset = 18 * (Math.PI / 180);
-
-          b.damageMultiplier *= 0.7;
-          b.vx = Math.cos(baseAngle - splitOffset) * newSpeed;
-          b.vy = Math.sin(baseAngle - splitOffset) * newSpeed;
-
-          const clone: Bullet = {
-            ...b,
-            id: state.nextBulletId++,
-            vx: Math.cos(baseAngle + splitOffset) * newSpeed,
-            vy: Math.sin(baseAngle + splitOffset) * newSpeed,
-            boostedGateIds: [...b.boostedGateIds],
-          };
-          newlySpawnedBullets.push(clone);
-        }
-
         remainingDt *= 1 - wallHit.t;
-      }
-    }
-
-    // Check BOOST GATES pass-through
-    if (alive && state.boostGates.length > 0) {
-      for (const gate of state.boostGates) {
-        if (b.boostedGateIds.includes(gate.id)) continue;
-        if (
-          b.x + b.radius >= gate.x &&
-          b.x - b.radius <= gate.x + gate.w &&
-          b.y + b.radius >= gate.y &&
-          b.y - b.radius <= gate.y + gate.h
-        ) {
-          b.boostedGateIds.push(gate.id);
-          b.bounces = Math.max(1, b.bounces);
-          b.vx *= 1.4;
-          b.vy *= 1.4;
-          state.events.push({ type: 'boost_gate', x: b.x, y: b.y });
-        }
       }
     }
 
@@ -840,7 +804,6 @@ function stepRoundOverTransition(state: GameState, dt: number): void {
   state.phaseTimer -= dt;
   if (state.phaseTimer > 0) return;
 
-  // Match Point Twist (4-4 tie): grant both players 1 random bonus card
   if (
     state.players[0].score === 4 &&
     state.players[1].score === 4 &&
@@ -857,7 +820,6 @@ function stepRoundOverTransition(state: GameState, dt: number): void {
     }
   }
 
-  // Enter 6-second Snap Draft for the round loser
   const loserId: 0 | 1 = state.roundWinner === 0 ? 1 : 0;
   const { choices, nextRngState } = rollDraftChoices(state.players[loserId], state.rngState, 3);
   state.rngState = nextRngState;
@@ -890,7 +852,6 @@ function stepDraftPhase(
   if (pickIdx >= 0 && pickIdx < state.draftChoices.length) {
     chosenIndex = pickIdx;
   } else if (state.draftTimer <= 0) {
-    // Auto-pick card #1 on timeout
     chosenIndex = 0;
   }
 
@@ -930,14 +891,12 @@ export function stepSimulation(
 
   state.roundTime += dt;
 
-  // Update bumper flash timers
   for (const bmp of state.bumpers) {
     if (bmp.hitFlashTimer && bmp.hitFlashTimer > 0) {
       bmp.hitFlashTimer = Math.max(0, bmp.hitFlashTimer - dt);
     }
   }
 
-  // Age decoys
   for (const d of state.decoys) {
     d.age += dt;
   }
@@ -951,11 +910,10 @@ export function stepSimulation(
     state.prevDash[idx] = inputs[idx].dash;
   }
 
-  stepChaos(state, dt);
-
-  // SHRINKING RING hazard damage (15 DMG/sec outside safe zone)
-  if (state.chaos.activeEvent === 'shrinking_ring' && state.chaos.ringInset > 0) {
-    const inset = state.chaos.ringInset;
+  // Sudden Death at t = 25s: quiet red border closing inward, 15 DMG/sec outside safe zone
+  if (state.roundTime >= SUDDEN_DEATH_TIME) {
+    state.suddenDeathInset = Math.min(230, state.suddenDeathInset + 24 * dt);
+    const inset = state.suddenDeathInset;
     const minX = state.bounds.minX + inset;
     const maxX = state.bounds.maxX - inset;
     const minY = state.bounds.minY + inset;
@@ -965,14 +923,14 @@ export function stepSimulation(
       if (!p.alive) continue;
       const outside = p.x < minX || p.x > maxX || p.y < minY || p.y > maxY;
       if (outside) {
-        state.chaos.ringDamageTick[p.id] += dt;
-        if (state.chaos.ringDamageTick[p.id] >= 0.2) {
-          state.chaos.ringDamageTick[p.id] -= 0.2;
+        state.suddenDeathDamageTick[p.id] += dt;
+        if (state.suddenDeathDamageTick[p.id] >= 0.2) {
+          state.suddenDeathDamageTick[p.id] -= 0.2;
           const oppId: 0 | 1 = p.id === 0 ? 1 : 0;
           applyDamageToPlayer(state, p, oppId, 3, p.x, p.y, 0, false, false);
         }
       } else {
-        state.chaos.ringDamageTick[p.id] = 0;
+        state.suddenDeathDamageTick[p.id] = 0;
       }
     }
   }

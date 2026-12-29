@@ -8,7 +8,7 @@ Follow this document strictly as the single source of truth for gameplay math, a
 ## 1. Core Concept & Scope Lock
 
 - **Genre:** 1v1 Top-Down Arcade Ricochet Brawler (single unified game mode).
-- **Core Hook:** Every match merges **ROUNDS-style stacking modifier drafts** (between rounds) with **Clash Royale–style escalating Live Arena Chaos Events** (mid-round).
+- **Core Hook:** Every match merges **ROUNDS-style stacking modifier drafts** (between rounds) with **tactical ricochet arenas** and a quiet `t = 25s` **Sudden Death** border shrink to prevent camping.
 - **Single Mode Policy:** There is ONLY ONE core gameplay mode (**DUEL**). Players launch straight into a match against a Smart Bot (Phase 1), Local 2P on one keyboard (Phase 1), or Online 1v1 + Bot Backfill (Phase 2).
 - **No Ranked Mode in v1:** Progression is strictly casual/arcade (Shards currency, Win Streak counter, Cosmetic Shop unlocks).
 - **Visuals & Audio:** All graphics are procedural HTML5 2D Canvas (zero external image sprites). All SFX and BGM are custom user-supplied `.mp3` files loaded via a resilient Web Audio `AudioManager`. Target production bundle size: under 5 MB total (well under CrazyGames' 20 MB mobile homepage cap).
@@ -60,16 +60,10 @@ Follow this document strictly as the single source of truth for gameplay math, a
 - **Hard Entity Cap (Performance Safety):**
   - Max `28` active bullets in the arena simultaneously. If a split/burst exceeds 28, pop the oldest bullet in a small spark burst.
 
-### 3.3 Unified Live Arena Chaos Events
-To keep every round dynamic and prevent stalemates, Chaos Events are baked directly into the main DUEL loop:
-- **Trigger Timing:** First event triggers at `t = 10s` into every round, with a **1.5s visual/audio warning telegraph** (`[ ! ] CHAOS EVENT: PINBALL FEVER` + `chaos_warn.mp3`). A new event rotates in every `12s` thereafter.
-- **6 Built-In Chaos Events:**
-  1. **BLACK HOLE:** A gravity vortex opens at arena center for `10s`, pulling bullets into curving orbital arcs (pucks feel mild pull).
-  2. **PINBALL FEVER:** 4 high-contrast circular bumpers pop up symmetrically in the arena for `12s`. Bullets hitting a bumper gain `+35% speed` and `+10 DMG`.
-  3. **MEGA CALIBRE:** All bullets fired or active scale to `2.2x radius` for `8s`.
-  4. **BLACK ICE:** Floor friction drops by 80% for `10s` (air-hockey drift momentum).
-  5. **OVERDRIVE:** Reload cooldown and Dash cooldown are halved (`0.5x`) for `8s`.
-  6. **SHRINKING RING:** Always forces the final event at `t = 34s` (or randomly after `t = 22s`): red hazard borders close inward smoothly, dealing `15 DMG/sec` outside the safe zone.
+### 3.3 Sudden Death (`t = 25s` Anti-Camping)
+To keep rounds brisk and prevent stalemates without intrusive popups:
+- **Trigger Timing:** At `t = 25s` into any round, **Sudden Death** begins quietly.
+- **Mechanic:** A clean, pulsing red hazard border closes smoothly inward from the arena edges, dealing `15 DMG/sec` (`3 DMG` every `0.2s`) to any puck outside the safe zone.
 
 ---
 
@@ -99,19 +93,19 @@ Implement all 15 cards as data-driven modifier objects in `src/sim/cards.ts`. Ev
 
 ## 5. Arena Maps (6 Geometric Layouts)
 
-Logical arena bounds: `1280 × 720` with `80px` HUD header reserve (playable box: `x: 60..1220, y: 90..680`). Rotate maps cleanly each round:
-1. **THE BOX:** 2 central staggered rectangular cover blocks (clean introductory map).
-2. **DIAMOND MIRRORS:** 4 angled 45° corner deflectors + center diamond pillar (built for cross-map trick shots).
-3. **CORRIDORS:** 3 parallel horizontal walls with alternating gaps (forces banking around corners).
-4. **CRACKED PILLARS:** 6 destructible pillars (each has 50 HP; shatters cleanly when hit by Overcharged shots).
-5. **PINBALL CROSS:** Rotating/static central cross barrier + 2 permanent bounce bumpers.
-6. **BOOST GATES:** 2 vertical speed-gate strips in the center; bullets passing through instantly become Overcharged (+40% speed).
+Logical arena bounds: `1280 × 720` with `80px` HUD header reserve (playable box: `x: 60..1220, y: 90..680`). Rotate maps cleanly each round without repeating back-to-back:
+1. **THE BUNKER (Shields & Flanks):** Two mirrored C-shaped hollow bunkers facing away from center, with wide top/bottom flank corridors. Rewards banking shots *inside* the enemy's cover.
+2. **PRISM OCTAGON (45° Bank Heaven):** All 4 outer arena corners sliced at 45° to turn the room into an octagon, plus a sharp central diamond block. Turns every edge into a trick-shot mirror.
+3. **THE GAUNTLET (S-Curve Corridors):** Two staggered vertical walls forcing an S-shaped layout with zero direct line-of-sight at spawn—players must bounce around corners or push aggressively.
+4. **GLASS RUINS (Destructible Maze):** 10 destructible pillars (`40 HP` each) laid out in a tight grid. Starts claustrophobic and transforms into an open arena as shots shatter cover mid-round.
+5. **PINBALL PIT (Radial Bumpers):** Open floor with 6 symmetrical high-contrast circular bounce bumpers (clean ricochet reflection, no stacked speed multipliers) and small 45° corner wedges.
+6. **TWIN FORTRESS (Split Room + Breakable Window):** A full vertical dividing wall down the center with narrow top & bottom doorways and a `50-HP` destructible glass center barrier. Shoot out the center window to open a sniper lane, or thread bank shots through the doors.
 
 ---
 
 ## 6. Visual Direction: High-Contrast Arcade (800×450 Readability)
 
-- **Viewport Scaling:** Render logically at `1280 × 720`, letterboxed cleanly to fit any aspect ratio (including CrazyGames' `800 × 450` desktop iframe and mobile landscape). Cap `devicePixelRatio` at `2` on desktop and `1` on mobile/low-memory devices.
+- **Viewport Scaling:** Render logically at `1280 × 720`, letterboxed cleanly to fit any aspect ratio (including CrazyGames' `800 × 450` desktop iframe and mobile landscape). Cap `devicePixelRatio` at `2` on desktop and mobile.
 - **Color Palette (Strict Flat High-Contrast — Zero Muddy Gradients):**
   - Arena Floor: `#111319` with subtle `#1B1F2A` 40px crisp geometric grid.
   - Solid Walls: `#F3F4F8` fill with `#090A0E` 4px hard offset shadow and sharp borders.
@@ -119,15 +113,15 @@ Logical arena bounds: `1280 × 720` with `80px` HUD header reserve (playable box
   - Player 1: `#00E5FF` (Electric Cyan) with `#FFFFFF` core ring.
   - Player 2 / Bot: `#FF2E63` (Crimson Coral) with `#FFFFFF` core ring.
   - Overcharged Bullet: `#FFB800` (Signal Amber) — instantly signals high lethality.
-  - Chaos Telegraph / Hazard: `#FF3B30` / `#FFE600` warning stripes.
+  - Sudden Death Hazard: `#FF3B30` pulsing border.
 - **Typography & UI Scale:**
   - Bold geometric sans-serif (`system-ui, "Space Grotesk", sans-serif`, `900` weight for numbers/banners).
   - Minimum logical font size: `18px` (guarantees >= 11px rendered size inside an `800 × 450` iframe).
   - Crisp floating damage numbers (`-25`, `-40!`, `PARRY!`, `OVERCHARGE!`) pop upward with ease-out fade.
 - **Arcade Juice Checklist:**
   - Hitstop: `40ms` on Overcharged hit, `90ms` + 2-frame monochrome invert flash on Parry or Round KO.
-  - Screen shake: Proportional to damage dealt (capped cleanly so it never disorients).
-  - Aim indicator: Clean dotted laser preview showing the **exact 1st wall bounce angle** up to `220px` post-bounce (teaches bank shots visually in 2 seconds with zero tutorial text).
+  - Screen shake: Subtle, tight, proportional to damage dealt with fast exponential decay.
+  - Aim indicator: Clean dotted laser preview showing the **exact 1st wall bounce angle** up to `220px` post-bounce (shown only while aiming).
 
 ---
 
@@ -150,19 +144,17 @@ Wire these exact sound IDs to these file paths inside `src/audio/audioManager.ts
 **BGM (`public/audio/bgm/`):**
 - `menu.mp3` — Title & Shop loop
 - `duel.mp3` — Main combat loop
-- `chaos.mp3` — Optional faster/intense layer or switch during Chaos Events (fallback to `duel.mp3` if missing)
 
 **SFX (`public/audio/sfx/`):**
 - `shoot.mp3` — Firing a shot
 - `bounce.mp3` — Wall ricochet (pitched up per bounce in code)
-- `overcharge.mp3` — Bullet turning Overcharged / Boost Gate pass
+- `overcharge.mp3` — Bullet turning Overcharged on bounce
 - `hit.mp3` — Normal bullet hit
 - `hit_heavy.mp3` — Overcharged / Supercharged hit
 - `dash.mp3` — Dash whoosh
 - `parry.mp3` — Parry deflect clang (triggers on hitstop)
 - `ko.mp3` — Player elimination / round KO
 - `pillar_break.mp3` — Destructible wall shatter
-- `chaos_warn.mp3` — 1.5s Chaos Event warning telegraph
 - `card_pick.mp3` — Selecting a draft card
 - `ui_click.mp3` — Menu / shop button click
 - `shop_buy.mp3` — Unlocking a cosmetic
@@ -189,7 +181,7 @@ Allow Kill FX and Parry FX cosmetic definitions to specify an optional `sfxOverr
 - **Behaviors:**
   - **Bullet Threat Dodge:** Projects active bullet rays 0.45s ahead; strafes perpendicular or triggers Dash-Parry if impact is imminent.
   - **Bank-Shot Solver:** Samples 12 candidate angles; prioritizes clear direct line-of-sight OR valid 1-bounce wall reflection hitting the player.
-  - **Chaos Awareness:** Avoids Shrinking Ring hazard walls and steers clear of Black Hole center.
+  - **Sudden Death Awareness:** Avoids the `t = 25s` closing Sudden Death hazard border.
   - **Humanization:** Adds small aim jitter and reaction delay (`140ms–260ms`) so the bot feels fun and beatable, never frame-perfect aimbot.
 
 ---
@@ -245,17 +237,16 @@ ricochet-duel/
 ├── tsconfig.json
 ├── public/
 │   └── audio/
-│       ├── bgm/              # menu.mp3, duel.mp3, chaos.mp3
+│       ├── bgm/              # menu.mp3, duel.mp3
 │       └── sfx/              # shoot.mp3, bounce.mp3, parry.mp3, etc.
 └── src/
     ├── main.ts               # Boot, SDK init, main RAF loop + fixed-dt accumulator
     ├── sim/                  # 100% PURE DETERMINISTIC SIMULATION (NO DOM/AUDIO)
-    │   ├── types.ts          # GameState, Player, Bullet, Wall, Card, ChaosEvent, PlayerInput
+    │   ├── types.ts          # GameState, Player, Bullet, Wall, Card, PlayerInput
     │   ├── rng.ts            # Seeded mulberry32 PRNG
     │   ├── physics.ts        # Circle-segment raycast, exact ricochet reflection, collisions
     │   ├── cards.ts          # 15-card modifier registry & stat application helpers
     │   ├── maps.ts           # 6 geometric arena layouts
-    │   ├── chaos.ts          # 6 Live Arena Chaos Event state machines
     │   └── engine.ts         # createMatchState(), stepSimulation(state, inputs, dt)
     ├── ai/
     │   └── bot.ts            # Smart Bot AI (dodge raycast + 1-bounce bank shot solver)
@@ -287,8 +278,8 @@ Build strictly one milestone at a time. After completing each milestone, run `np
   - Scaffold Vite + TS project with `base: './'`.
   - Implement fixed-dt simulation, circle-segment ricochet physics, numeric HP bars, Overcharged bounces, Dash-Parry with hitstop, 1st-bounce aim preview line, and `src/audio/audioManager.ts` with silent missing-file fallback.
   - Playable with **Local 2P** immediately to verify combat feel.
-- **Milestone 2 — 15-Card Loser Draft + 6 Maps + 6 Chaos Events:**
-  - Implement `cards.ts`, `maps.ts`, `chaos.ts`, and the 6-second Snap Draft UI.
+- **Milestone 2 — 15-Card Loser Draft + 6 Maps + Sudden Death:**
+  - Implement `cards.ts`, `maps.ts`, `t = 25s` Sudden Death border shrink, and the 6-second Snap Draft UI.
   - Enforce the 28-bullet cap and test stacking combinations (`MITOSIS` + `OVERCLOCK` + `PARRY MASTER`).
 - **Milestone 3 — Smart Bot AI & Polish:**
   - Implement `src/ai/bot.ts` with bullet-ray dodging and bank-shot targeting.

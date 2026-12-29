@@ -35,16 +35,7 @@ export interface Bumper {
   x: number;
   y: number;
   radius: number;
-  fromChaos?: boolean;
   hitFlashTimer?: number;
-}
-
-export interface BoostGate {
-  id: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
 }
 
 export interface Decoy {
@@ -92,27 +83,6 @@ export interface CardDef {
   maxStacks: number;
 }
 
-export type ChaosEventId =
-  | 'black_hole'
-  | 'pinball_fever'
-  | 'mega_calibre'
-  | 'black_ice'
-  | 'overdrive'
-  | 'shrinking_ring';
-
-export interface ChaosState {
-  activeEvent: ChaosEventId | null;
-  activeLabel: string;
-  activeTimer: number;
-  warningEvent: ChaosEventId | null;
-  warningLabel: string;
-  warningTimer: number;
-  nextTriggerTime: number;
-  eventIndex: number;
-  ringInset: number;
-  ringDamageTick: [number, number];
-}
-
 export interface Player {
   id: 0 | 1;
   x: number;
@@ -145,7 +115,6 @@ export interface Bullet {
   vx: number;
   vy: number;
   radius: number;
-  baseRadius: number;
   bounces: number;
   maxBounces: number;
   baseDamage: number;
@@ -155,7 +124,6 @@ export interface Bullet {
   age: number;
   phantomWallPending: boolean;
   hasSplit: boolean;
-  boostedGateIds: string[];
 }
 
 export type GamePhase = 'PLAYING' | 'ROUND_OVER' | 'DRAFT' | 'MATCH_OVER';
@@ -187,10 +155,7 @@ export type SimEvent =
   | { type: 'parry'; playerId: 0 | 1; x: number; y: number; bulletId: number }
   | { type: 'pillar_break'; x: number; y: number; wallId: string }
   | { type: 'bumper_hit'; x: number; y: number }
-  | { type: 'boost_gate'; x: number; y: number }
   | { type: 'decoy_explode'; x: number; y: number; ownerId: 0 | 1 }
-  | { type: 'chaos_warn'; eventId: ChaosEventId; label: string }
-  | { type: 'chaos_start'; eventId: ChaosEventId; label: string }
   | { type: 'ko'; victimId: 0 | 1; killerId: 0 | 1; x: number; y: number }
   | { type: 'bullet_expire'; x: number; y: number; bounces: number }
   | { type: 'card_pick'; playerId: 0 | 1; cardId: CardId }
@@ -212,7 +177,6 @@ export interface GameState {
   bounds: ArenaBounds;
   walls: Wall[];
   bumpers: Bumper[];
-  boostGates: BoostGate[];
   decoys: Decoy[];
   players: [Player, Player];
   bullets: Bullet[];
@@ -222,7 +186,8 @@ export interface GameState {
   events: SimEvent[];
   prevFire: [boolean, boolean];
   prevDash: [boolean, boolean];
-  chaos: ChaosState;
+  suddenDeathInset: number;
+  suddenDeathDamageTick: [number, number];
   draftPlayerId: 0 | 1 | null;
   draftChoices: CardId[];
   draftTimer: number;

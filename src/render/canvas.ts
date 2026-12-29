@@ -213,9 +213,7 @@ export class GameRenderer {
     ctx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
     ctx.clip();
 
-    this.drawArenaFloor(ctx, state, fx);
-    this.drawBoostGates(ctx, state, fx);
-    this.drawChaosArenaEffects(ctx, state, fx);
+    this.drawArenaFloor(ctx, state);
     this.drawAimPreviews(ctx, state, aimingFlags);
     this.drawWalls(ctx, state);
     this.drawBumpers(ctx, state);
@@ -226,9 +224,8 @@ export class GameRenderer {
     this.drawPlayers(ctx, state, fx);
     this.drawMuzzleFlashes(ctx, fx);
     this.drawFx(ctx, fx);
-    this.drawShrinkingRingHazard(ctx, state);
+    this.drawSuddenDeathBorder(ctx, state, fx);
     this.drawHud(ctx, state, fx, isMuted, touchState?.enabled ?? false);
-    this.drawChaosTelegraph(ctx, state);
     this.drawOverlayBanners(ctx, state);
 
     if (fx.invertFrames > 0) {
@@ -284,14 +281,13 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawArenaFloor(ctx: CanvasRenderingContext2D, state: GameState, fx: FxManager): void {
-    const { bounds, chaos } = state;
-    const isIce = chaos.activeEvent === 'black_ice';
+  private drawArenaFloor(ctx: CanvasRenderingContext2D, state: GameState): void {
+    const { bounds } = state;
 
-    ctx.fillStyle = isIce ? PALETTE.iceFloor : PALETTE.floor;
+    ctx.fillStyle = PALETTE.floor;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-    ctx.strokeStyle = isIce ? PALETTE.iceGrid : PALETTE.grid;
+    ctx.strokeStyle = PALETTE.grid;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = bounds.minX; x <= bounds.maxX; x += 40) {
@@ -304,14 +300,6 @@ export class GameRenderer {
     }
     ctx.stroke();
 
-    if (isIce) {
-      ctx.save();
-      ctx.globalAlpha = 0.08 + 0.03 * Math.sin(fx.renderTime * 4);
-      ctx.fillStyle = PALETTE.p1;
-      ctx.fillRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
-      ctx.restore();
-    }
-
     ctx.strokeStyle = PALETTE.wallFill;
     ctx.lineWidth = 4;
     ctx.strokeRect(
@@ -322,81 +310,29 @@ export class GameRenderer {
     );
   }
 
-  private drawBoostGates(ctx: CanvasRenderingContext2D, state: GameState, fx: FxManager): void {
-    for (const gate of state.boostGates) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(255, 184, 0, 0.18)';
-      ctx.fillRect(gate.x, gate.y, gate.w, gate.h);
-      ctx.strokeStyle = PALETTE.amber;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(gate.x, gate.y, gate.w, gate.h);
-
-      // Animated chevrons inside gate
-      ctx.fillStyle = PALETTE.superAmber;
-      ctx.font = `900 18px ${FONT_FAMILY}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const pulse = 0.65 + 0.35 * Math.sin(fx.renderTime * 8);
-      ctx.globalAlpha = pulse;
-      for (let y = gate.y + 24; y < gate.y + gate.h - 12; y += 34) {
-        ctx.fillText('⚡', gate.x + gate.w / 2, y);
-      }
-      ctx.restore();
-    }
-  }
-
-  private drawChaosArenaEffects(
+  private drawSuddenDeathBorder(
     ctx: CanvasRenderingContext2D,
     state: GameState,
     fx: FxManager,
   ): void {
-    if (state.chaos.activeEvent === 'black_hole') {
-      const cx = (state.bounds.minX + state.bounds.maxX) / 2;
-      const cy = (state.bounds.minY + state.bounds.maxY) / 2;
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(fx.renderTime * 2.4);
+    if (state.suddenDeathInset <= 0) return;
 
-      for (let r = 82; r >= 26; r -= 18) {
-        ctx.strokeStyle = r === 26 ? '#FFFFFF' : '#9B5DE5';
-        ctx.lineWidth = 3;
-        ctx.globalAlpha = 0.35 + (82 - r) * 0.008;
-        ctx.setLineDash([14, 10]);
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.setLineDash([]);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = '#090A0E';
-      ctx.beginPath();
-      ctx.arc(0, 0, 22, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
-  private drawShrinkingRingHazard(ctx: CanvasRenderingContext2D, state: GameState): void {
-    const { chaos, bounds } = state;
-    if (chaos.activeEvent !== 'shrinking_ring' || chaos.ringInset <= 0) return;
-
-    const inset = chaos.ringInset;
+    const { bounds } = state;
+    const inset = state.suddenDeathInset;
     const sx = bounds.minX + inset;
     const sy = bounds.minY + inset;
     const sw = Math.max(20, bounds.maxX - bounds.minX - inset * 2);
     const sh = Math.max(20, bounds.maxY - bounds.minY - inset * 2);
+    const pulse = 0.65 + 0.35 * Math.sin(fx.renderTime * 6);
 
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 59, 48, 0.22)';
-    // Top, Bottom, Left, Right hazard strips
+    ctx.fillStyle = 'rgba(255, 59, 48, 0.18)';
     ctx.fillRect(bounds.minX, bounds.minY, bounds.maxX - bounds.minX, inset);
     ctx.fillRect(bounds.minX, sy + sh, bounds.maxX - bounds.minX, inset);
     ctx.fillRect(bounds.minX, sy, inset, sh);
     ctx.fillRect(sx + sw, sy, inset, sh);
 
+    ctx.globalAlpha = pulse;
     ctx.strokeStyle = PALETTE.hazardRed;
     ctx.lineWidth = 4;
     ctx.setLineDash([12, 8]);
@@ -942,10 +878,10 @@ export class GameRenderer {
     ctx.fillStyle = PALETTE.white;
     ctx.fillText(`R${state.round} · ${state.mapName}`, 470, 26);
 
-    if (state.chaos.activeEvent) {
+    if (state.suddenDeathInset > 0) {
       ctx.font = `900 18px ${FONT_FAMILY}`;
       ctx.fillStyle = PALETTE.hazardRed;
-      ctx.fillText(`CHAOS: ${state.chaos.activeLabel}`, 470, 54);
+      ctx.fillText('SUDDEN DEATH', 470, 54);
     } else {
       ctx.font = `700 18px ${FONT_FAMILY}`;
       ctx.fillStyle = PALETTE.amber;
@@ -1042,24 +978,6 @@ export class GameRenderer {
       ctx.lineWidth = 2;
       ctx.strokeRect(pipX, pipY, pipSize, pipSize);
     }
-  }
-
-  private drawChaosTelegraph(ctx: CanvasRenderingContext2D, state: GameState): void {
-    if (state.phase !== 'PLAYING' || !state.chaos.warningEvent) return;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 59, 48, 0.92)';
-    ctx.fillRect(320, 96, 640, 48);
-    ctx.strokeStyle = PALETTE.superAmber;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(320, 96, 640, 48);
-
-    ctx.font = `900 22px ${FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = PALETTE.superAmber;
-    ctx.fillText(`[ ! ] CHAOS EVENT: ${state.chaos.warningLabel}`, LOGICAL_WIDTH / 2, 120);
-    ctx.restore();
   }
 
   private drawOverlayBanners(ctx: CanvasRenderingContext2D, state: GameState): void {

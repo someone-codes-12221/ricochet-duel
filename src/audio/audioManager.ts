@@ -1,4 +1,4 @@
-export type BgmId = 'menu' | 'duel' | 'chaos';
+export type BgmId = 'menu' | 'duel';
 
 export type SfxId =
   | 'shoot'
@@ -10,7 +10,6 @@ export type SfxId =
   | 'parry'
   | 'ko'
   | 'pillar_break'
-  | 'chaos_warn'
   | 'card_pick'
   | 'ui_click'
   | 'shop_buy'
@@ -21,7 +20,6 @@ export const BOUNCE_PITCH_SCALE = [1.0, 1.18, 1.36, 1.55] as const;
 const BGM_PATHS: Record<BgmId, string> = {
   menu: './audio/bgm/menu.mp3',
   duel: './audio/bgm/duel.mp3',
-  chaos: './audio/bgm/chaos.mp3',
 };
 
 const SFX_PATHS: Record<SfxId, string> = {
@@ -34,7 +32,6 @@ const SFX_PATHS: Record<SfxId, string> = {
   parry: './audio/sfx/parry.mp3',
   ko: './audio/sfx/ko.mp3',
   pillar_break: './audio/sfx/pillar_break.mp3',
-  chaos_warn: './audio/sfx/chaos_warn.mp3',
   card_pick: './audio/sfx/card_pick.mp3',
   ui_click: './audio/sfx/ui_click.mp3',
   shop_buy: './audio/sfx/shop_buy.mp3',
@@ -266,11 +263,7 @@ class AudioManager {
 
     if (this.currentBgmId === id && this.currentBgmSource) return;
 
-    let buffer = await this.loadBuffer(BGM_PATHS[id]);
-    // Fallback chaos -> duel if chaos.mp3 is missing
-    if (!buffer && id === 'chaos') {
-      buffer = await this.loadBuffer(BGM_PATHS.duel);
-    }
+    const buffer = await this.loadBuffer(BGM_PATHS[id]);
     if (!buffer) return;
 
     // Ensure desiredBgmId did not change while awaiting

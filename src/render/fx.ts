@@ -294,11 +294,6 @@ export class FxManager {
           this.spawnRing(ev.x, ev.y, 44, '#FFE600', 0.2, 3);
           break;
         }
-        case 'boost_gate': {
-          this.spawnParticles(ev.x, ev.y, 10, '#FFB800', 100, 280, 2.5, 4.5, 0.22);
-          this.spawnPopup(ev.x, ev.y - 18, 'BOOST!', '#FFB800', 0.9, 0.55);
-          break;
-        }
         case 'decoy_explode': {
           this.spawnRing(ev.x, ev.y, 115, '#FF3B30', 0.28, 4);
           this.spawnParticles(ev.x, ev.y, 22, '#FFB800', 150, 420, 3, 6, 0.34);
