@@ -6,33 +6,63 @@ export type BotTier = 'ROOKIE' | 'SHARP' | 'TRICKSHOT';
 
 interface TierConfig {
   reactionDelay: number;
-  aimJitter: number;
+  aimJitterRad: number;
+  postReloadPauseMin: number;
+  postReloadPauseMax: number;
+  dodgeNoticeChance: number;
+  dodgeLookahead: number;
   parryChance: number;
+  bankUseChance: number;
   bankSamples: number;
-  preferBank: boolean;
+  turnSpeedRadPerSec: number;
+  dodgeSelfBounced: boolean;
+  multiBouncePredict: boolean;
 }
+
+const DEG_TO_RAD = Math.PI / 180;
 
 const TIER_CONFIGS: Record<BotTier, TierConfig> = {
   ROOKIE: {
-    reactionDelay: 0.25,
-    aimJitter: 0.17,
-    parryChance: 0.25,
+    reactionDelay: 0.36,
+    aimJitterRad: 14 * DEG_TO_RAD,
+    postReloadPauseMin: 0.3,
+    postReloadPauseMax: 0.55,
+    dodgeNoticeChance: 0.25,
+    dodgeLookahead: 0.22,
+    parryChance: 0,
+    bankUseChance: 0.15,
     bankSamples: 10,
-    preferBank: false,
+    turnSpeedRadPerSec: 5.5,
+    dodgeSelfBounced: false,
+    multiBouncePredict: false,
   },
   SHARP: {
-    reactionDelay: 0.18,
-    aimJitter: 0.065,
-    parryChance: 0.62,
+    reactionDelay: 0.24,
+    aimJitterRad: 7.5 * DEG_TO_RAD,
+    postReloadPauseMin: 0.18,
+    postReloadPauseMax: 0.35,
+    dodgeNoticeChance: 0.55,
+    dodgeLookahead: 0.3,
+    parryChance: 0.15,
+    bankUseChance: 0.45,
     bankSamples: 16,
-    preferBank: false,
+    turnSpeedRadPerSec: 8.5,
+    dodgeSelfBounced: false,
+    multiBouncePredict: false,
   },
   TRICKSHOT: {
-    reactionDelay: 0.14,
-    aimJitter: 0.022,
-    parryChance: 0.9,
-    bankSamples: 24,
-    preferBank: true,
+    reactionDelay: 0.15,
+    aimJitterRad: 3.5 * DEG_TO_RAD,
+    postReloadPauseMin: 0.1,
+    postReloadPauseMax: 0.2,
+    dodgeNoticeChance: 0.78,
+    dodgeLookahead: 0.38,
+    parryChance: 0.4,
+    bankUseChance: 0.75,
+    bankSamples: 22,
+    turnSpeedRadPerSec: 12.0,
+    dodgeSelfBounced: true,
+    multiBouncePredict: true,
   },
 };
 
@@ -74,6 +104,14 @@ function pointToSegmentDist(
   return { dist: Math.hypot(px - cx, py - cy), t };
 }
 
+function moveAngleToward(current: number, target: number, maxStep: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  if (Math.abs(diff) <= maxStep) return target;
+  return current + Math.sign(diff) * maxStep;
+}
+
 export class SmartBot {
   private tier: BotTier;
   private rngState: number;
@@ -82,8 +120,16 @@ export class SmartBot {
   private strafeSign = 1;
   private draftWaitTimer = 0;
 
-  private cachedAimAngle = Math.PI;
+  private postReloadPauseTimer = 0;
+  private wasReloading = false;
+
+  private currentAimAngle = Math.PI;
+  private targetAimAngle = Math.PI;
   private cachedWantsFire = false;
+
+  // Per-bullet decision cache so dodge/parry rolls happen once per bullet, not 60x/sec
+  private bulletNoticeMap = new Map<number, boolean>();
+  private bulletParryRollMap = new Map<number, boolean>();
 
   constructor(tier: BotTier = 'SHARP', seed = 4242) {
     this.tier = tier;
@@ -102,7 +148,11 @@ export class SmartBot {
     this.reactionTimer = 0;
     this.strafeTimer = 0;
     this.draftWaitTimer = 0;
+    this.postReloadPauseTimer = 0;
+    this.wasReloading = false;
     this.cachedWantsFire = false;
+    this.bulletNoticeMap.clear();
+    this.bulletParryRollMap.clear();
   }
 
   private rand(): number {
@@ -116,7 +166,7 @@ export class SmartBot {
     const opp = state.players[botId === 0 ? 1 : 0];
     const cfg = TIER_CONFIGS[this.tier];
 
-    // 1. Handle Bot Card Draft after a 1.2s beat
+    // 1. Bot Card Draft after 1.2s beat
     if (state.phase === 'DRAFT' && state.draftPlayerId === botId) {
       this.draftWaitTimer += dt;
       if (this.draftWaitTimer >= 1.2 && state.draftChoices.length > 0) {
@@ -133,7 +183,7 @@ export class SmartBot {
         return {
           moveX: 0,
           moveY: 0,
-          aimAngle: this.cachedAimAngle,
+          aimAngle: this.currentAimAngle,
           fire: false,
           dash: false,
           cardPickIndex: bestIdx,
@@ -142,7 +192,7 @@ export class SmartBot {
       return {
         moveX: 0,
         moveY: 0,
-        aimAngle: this.cachedAimAngle,
+        aimAngle: this.currentAimAngle,
         fire: false,
         dash: false,
         cardPickIndex: -1,
@@ -155,25 +205,47 @@ export class SmartBot {
       return {
         moveX: 0,
         moveY: 0,
-        aimAngle: this.cachedAimAngle,
+        aimAngle: this.currentAimAngle,
         fire: false,
         dash: false,
         cardPickIndex: -1,
       };
     }
 
-    // 2. Bullet Threat Dodge & Dash-Parry (0.45s projection)
+    // Track post-reload hesitation pause
+    const activeBotBullets = state.bullets.filter((b) => b.ownerId === botId).length;
+    const isReloading = bot.reloadTimer > 0 || activeBotBullets > 0;
+    if (this.wasReloading && !isReloading) {
+      this.postReloadPauseTimer =
+        cfg.postReloadPauseMin +
+        this.rand() * (cfg.postReloadPauseMax - cfg.postReloadPauseMin);
+    }
+    this.wasReloading = isReloading;
+    if (this.postReloadPauseTimer > 0) {
+      this.postReloadPauseTimer = Math.max(0, this.postReloadPauseTimer - dt);
+    }
+
+    // 2. Bullet Threat Dodge & Parry (tier-capped lookahead & notice probability)
     let dodgeX = 0;
     let dodgeY = 0;
     let wantsDash = false;
-    let parryAimAngle: number | null = null;
     let closestThreatTime = Infinity;
 
     for (const b of state.bullets) {
-      if (b.ownerId === botId && b.bounces === 0) continue;
+      if (b.ownerId === botId && (b.bounces === 0 || !cfg.dodgeSelfBounced)) {
+        continue;
+      }
 
-      const projDistX = b.vx * 0.45;
-      const projDistY = b.vy * 0.45;
+      let noticed = this.bulletNoticeMap.get(b.id);
+      if (noticed === undefined) {
+        noticed = this.rand() < cfg.dodgeNoticeChance;
+        this.bulletNoticeMap.set(b.id, noticed);
+      }
+      if (!noticed) continue;
+
+      const lookahead = cfg.dodgeLookahead;
+      const projDistX = b.vx * lookahead;
+      const projDistY = b.vy * lookahead;
       const hit1 = castCircleWalls(
         b.x,
         b.y,
@@ -193,10 +265,10 @@ export class SmartBot {
 
       const d1 = pointToSegmentDist(bot.x, bot.y, b.x, b.y, seg1EndX, seg1EndY);
       let threatDist = d1.dist;
-      let threatTime = d1.t * (hit1 ? hit1.t * 0.45 : 0.45);
+      let threatTime = d1.t * (hit1 ? hit1.t * lookahead : lookahead);
 
-      if (hit1 && hit1.t < 0.95 && b.bounces < b.maxBounces) {
-        const remT = 0.45 * (1 - hit1.t);
+      if (cfg.multiBouncePredict && hit1 && hit1.t < 0.95 && b.bounces < b.maxBounces) {
+        const remT = lookahead * (1 - hit1.t);
         const ref = reflectVelocity(b.vx, b.vy, hit1.nx, hit1.ny);
         const d2 = pointToSegmentDist(
           bot.x,
@@ -208,34 +280,44 @@ export class SmartBot {
         );
         if (d2.dist < threatDist) {
           threatDist = d2.dist;
-          threatTime = hit1.t * 0.45 + d2.t * remT;
+          threatTime = hit1.t * lookahead + d2.t * remT;
         }
       }
 
-      const dangerRadius = bot.radius + b.radius + 22;
+      const dangerRadius = bot.radius + b.radius + 18;
       if (threatDist <= dangerRadius && threatTime < closestThreatTime) {
         closestThreatTime = threatTime;
         const speed = Math.hypot(b.vx, b.vy) || 1;
         const bxDir = b.vx / speed;
         const byDir = b.vy / speed;
-        // Perpendicular strafe direction away from bullet line
         const perpX = -byDir;
         const perpY = bxDir;
         const side = (bot.x - b.x) * perpX + (bot.y - b.y) * perpY >= 0 ? 1 : -1;
         dodgeX = perpX * side;
         dodgeY = perpY * side;
 
-        if (threatTime <= 0.15 && bot.dashCooldown <= 0 && this.rand() < cfg.parryChance) {
-          wantsDash = true;
-          parryAimAngle = Math.atan2(opp.y - bot.y, opp.x - bot.x);
+        if (
+          cfg.parryChance > 0 &&
+          threatTime >= 0.04 &&
+          threatTime <= 0.14 &&
+          bot.dashCooldown <= 0
+        ) {
+          let parryRoll = this.bulletParryRollMap.get(b.id);
+          if (parryRoll === undefined) {
+            parryRoll = this.rand() < cfg.parryChance;
+            this.bulletParryRollMap.set(b.id, parryRoll);
+          }
+          if (parryRoll) {
+            wantsDash = true;
+          }
         }
       }
     }
 
-    // 3. Movement: Sudden Death awareness + combat positioning + wall avoidance
+    // 3. Committed Movement (hold strafe 400ms–700ms) + Sudden Death + Wall Avoidance
     this.strafeTimer -= dt;
     if (this.strafeTimer <= 0) {
-      this.strafeTimer = 1.4 + this.rand() * 1.1;
+      this.strafeTimer = 0.4 + this.rand() * 0.3;
       this.strafeSign = this.rand() < 0.5 ? -1 : 1;
     }
 
@@ -252,16 +334,14 @@ export class SmartBot {
       const nx = toOppX / oppDist;
       const ny = toOppY / oppDist;
 
-      // Maintain optimal mid-range (240..420px) + perpendicular strafe
       let radial = 0;
-      if (oppDist > 420) radial = 0.85;
+      if (oppDist > 430) radial = 0.85;
       else if (oppDist < 220) radial = -0.85;
 
       moveX = nx * radial + -ny * this.strafeSign * 0.75;
       moveY = ny * radial + nx * this.strafeSign * 0.75;
     }
 
-    // Sudden Death inward pull
     if (state.suddenDeathInset > 0) {
       const pad = state.suddenDeathInset + 40;
       const safeMinX = state.bounds.minX + pad;
@@ -277,7 +357,6 @@ export class SmartBot {
       }
     }
 
-    // Smooth wall & bumper feeler avoidance
     const mLen = Math.hypot(moveX, moveY);
     if (mLen > 1e-3) {
       const moveAngle = Math.atan2(moveY, moveX);
@@ -291,7 +370,6 @@ export class SmartBot {
         state.walls,
       );
       if (feelerHit && feelerHit.t < 0.9) {
-        // Slide along wall normal
         moveX += feelerHit.nx * 1.3;
         moveY += feelerHit.ny * 1.3;
       }
@@ -313,24 +391,30 @@ export class SmartBot {
       moveY /= finalLen;
     }
 
-    // 4. Direct + 1-Bounce Bank Shot Solver (updated on humanized reaction cadence)
+    // 4. Decision interval + smooth aim rotation (no instant 180-deg snap)
     this.reactionTimer -= dt;
     if (this.reactionTimer <= 0) {
-      this.reactionTimer = cfg.reactionDelay * (0.85 + this.rand() * 0.3);
+      this.reactionTimer = cfg.reactionDelay;
       const shot = this.solveBestShot(state, botId, cfg);
-      const jitter = (this.rand() * 2 - 1) * cfg.aimJitter;
-      this.cachedAimAngle = shot.angle + jitter;
+      const jitter = (this.rand() * 2 - 1) * cfg.aimJitterRad;
+      this.targetAimAngle = shot.angle + jitter;
       this.cachedWantsFire = shot.shouldFire;
     }
 
-    const activeBotBullets = state.bullets.filter((b) => b.ownerId === botId).length;
-    const canFire = bot.reloadTimer <= 0 && activeBotBullets === 0;
+    this.currentAimAngle = moveAngleToward(
+      this.currentAimAngle,
+      this.targetAimAngle,
+      cfg.turnSpeedRadPerSec * dt,
+    );
+
+    const canFire =
+      bot.reloadTimer <= 0 && activeBotBullets === 0 && this.postReloadPauseTimer <= 0;
     const fire = canFire && this.cachedWantsFire;
 
     return {
       moveX,
       moveY,
-      aimAngle: parryAimAngle ?? this.cachedAimAngle,
+      aimAngle: this.currentAimAngle,
       fire,
       dash: wantsDash,
       cardPickIndex: -1,
@@ -364,63 +448,58 @@ export class SmartBot {
       directHit?.wallId && state.walls.find((w) => w.id === directHit.wallId)?.destructible,
     );
 
-    // Sample 1-bounce bank shots
-    let bestBankAngle: number | null = null;
-    for (let i = 0; i < cfg.bankSamples; i++) {
-      const candidate = (i / cfg.bankSamples) * Math.PI * 2;
-      const cdx = Math.cos(candidate);
-      const cdy = Math.sin(candidate);
-
-      const wall1 = castCircleWalls(
-        bot.x,
-        bot.y,
-        cdx * 1300,
-        cdy * 1300,
-        6,
-        state.bounds,
-        state.walls,
-      );
-      if (!wall1 || wall1.t < 0.04) continue;
-
-      const ref = reflectVelocity(cdx, cdy, wall1.nx, wall1.ny);
-      const refLen = Math.hypot(ref.x, ref.y) || 1;
-      const rdx = ref.x / refLen;
-      const rdy = ref.y / refLen;
-
-      const wall2 = castCircleWalls(
-        wall1.x + wall1.nx * 0.5,
-        wall1.y + wall1.ny * 0.5,
-        rdx * 950,
-        rdy * 950,
-        6,
-        state.bounds,
-        state.walls,
-      );
-      const seg2Len = wall2 ? wall2.t * 950 : 950;
-      const d = pointToSegmentDist(
-        opp.x,
-        opp.y,
-        wall1.x,
-        wall1.y,
-        wall1.x + rdx * seg2Len,
-        wall1.y + rdy * seg2Len,
-      );
-
-      if (d.dist <= opp.radius + 8) {
-        bestBankAngle = candidate;
-        break;
-      }
-    }
-
-    if (cfg.preferBank && bestBankAngle !== null) {
-      return { angle: bestBankAngle, shouldFire: true };
-    }
     if (hasDirectLos) {
       return { angle: directAngle, shouldFire: true };
     }
-    if (bestBankAngle !== null) {
-      return { angle: bestBankAngle, shouldFire: true };
+
+    // Try 1-bounce bank shot based on tier bankUseChance
+    if (this.rand() < cfg.bankUseChance) {
+      for (let i = 0; i < cfg.bankSamples; i++) {
+        const candidate = (i / cfg.bankSamples) * Math.PI * 2;
+        const cdx = Math.cos(candidate);
+        const cdy = Math.sin(candidate);
+
+        const wall1 = castCircleWalls(
+          bot.x,
+          bot.y,
+          cdx * 1300,
+          cdy * 1300,
+          6,
+          state.bounds,
+          state.walls,
+        );
+        if (!wall1 || wall1.t < 0.04) continue;
+
+        const ref = reflectVelocity(cdx, cdy, wall1.nx, wall1.ny);
+        const refLen = Math.hypot(ref.x, ref.y) || 1;
+        const rdx = ref.x / refLen;
+        const rdy = ref.y / refLen;
+
+        const wall2 = castCircleWalls(
+          wall1.x + wall1.nx * 0.5,
+          wall1.y + wall1.ny * 0.5,
+          rdx * 950,
+          rdy * 950,
+          6,
+          state.bounds,
+          state.walls,
+        );
+        const seg2Len = wall2 ? wall2.t * 950 : 950;
+        const d = pointToSegmentDist(
+          opp.x,
+          opp.y,
+          wall1.x,
+          wall1.y,
+          wall1.x + rdx * seg2Len,
+          wall1.y + rdy * seg2Len,
+        );
+
+        if (d.dist <= opp.radius + 8) {
+          return { angle: candidate, shouldFire: true };
+        }
+      }
     }
+
     if (hitDestructible) {
       return { angle: directAngle, shouldFire: true };
     }
