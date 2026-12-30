@@ -18,6 +18,7 @@ import { applyCardToPlayer, CARD_MAP } from './sim/cards';
 import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './sim/engine';
 import type { GameState, SimEvent } from './sim/types';
 import { DraftOverlay } from './ui/draftOverlay';
+import { MatchOverOverlay, PortraitHudBar } from './ui/matchOverlays';
 import {
   type GameMode,
   PauseScreen,
@@ -134,7 +135,7 @@ async function bootstrap(): Promise<void> {
   let animatedPayoutShards = 0;
   let adBonusClaimedThisMatch = false;
 
-  let localUsername = 'PLAYER 1';
+  let localUsername = shopState.getResolvedPlayerName();
   let activeTransport: PartyTransport | null = null;
   let quickplayHandle: QuickplayHandle | null = null;
 
@@ -438,6 +439,46 @@ async function bootstrap(): Promise<void> {
     }
   });
 
+  const portraitHudBar = new PortraitHudBar(() => {
+    if (!titleScreen.isVisible() && state.phase !== 'MATCH_OVER') {
+      pauseScreen.show();
+      void audioManager.playSfx('ui_click');
+    }
+  });
+
+  const matchOverOverlay = new MatchOverOverlay({
+    onRematch: () => {
+      runBetweenMatchTransition(() => {
+        if (currentMode === 'online' && activeTransport) {
+          activeTransport.requestRematch();
+          showGlobalToast('WAITING FOR OPPONENT REMATCH...');
+        } else {
+          startMatch(currentMode, bot.getTier());
+        }
+      });
+    },
+    onShop: () => {
+      void audioManager.playSfx('ui_click');
+      shopModal.show();
+    },
+    onMainMenu: () => {
+      void audioManager.playSfx('ui_click');
+      runBetweenMatchTransition(() => {
+        cancelOnline();
+        draftOverlay.hideImmediate();
+        void audioManager.playBgm('menu');
+        titleScreen.show();
+      });
+    },
+    onFreeAd: () => {
+      if (adBonusClaimedThisMatch) return;
+      adBonusClaimedThisMatch = true;
+      store.requestRewardedAd('shards_100', () => {
+        void audioManager.playSfx('shop_buy');
+      });
+    },
+  });
+
   const pauseScreen = new PauseScreen({
     onResume: () => {
       void audioManager.playSfx('ui_click');
@@ -488,6 +529,13 @@ async function bootstrap(): Promise<void> {
     },
     onParallax: (nx, ny) => {
       titleBackdrop.setParallax(nx, ny);
+    },
+    onNameChange: (name) => {
+      const saved = shopState.setCustomPlayerName(name);
+      if (saved) {
+        localUsername = saved;
+        activeTransport?.sendNameUpdate(saved);
+      }
     },
   });
 
@@ -601,18 +649,15 @@ async function bootstrap(): Promise<void> {
   });
 
   input.refreshDeviceDetection();
+  titleScreen.setUsername(localUsername);
   void crazyGames.getUser().then((user) => {
-    if (user?.username) {
-      localUsername = user.username.trim().slice(0, 16).toUpperCase();
-      titleScreen.setUsername(localUsername);
-    }
+    localUsername = shopState.getResolvedPlayerName(user?.username ?? null);
+    titleScreen.setUsername(localUsername);
   });
   crazyGames.addAuthListener((user) => {
-    localUsername = user?.username
-      ? user.username.trim().slice(0, 16).toUpperCase()
-      : 'PLAYER 1';
-    titleScreen.setUsername(localUsername);
     shopState.reloadFromStorage();
+    localUsername = shopState.getResolvedPlayerName(user?.username ?? null);
+    titleScreen.setUsername(localUsername);
     if (titleScreen.isVisible()) {
       titleScreen.refreshData();
     }
@@ -703,6 +748,8 @@ async function bootstrap(): Promise<void> {
     if (titleScreen.isVisible()) {
       crazyGames.gameplayStop();
       draftOverlay.hideImmediate();
+      portraitHudBar.sync(false, state, ['PLAYER 1', 'PLAYER 2']);
+      matchOverOverlay.sync(false, state, ['PLAYER 1', 'PLAYER 2'], null, false);
       titleBackdrop.start();
       requestAnimationFrame(frame);
       return;
@@ -805,6 +852,20 @@ async function bootstrap(): Promise<void> {
       const adStr = adBonusClaimedThisMatch ? ' +100 AD' : '';
       payoutSummary = `EARNED +${animatedPayoutShards} ◆${streakStr}${adStr}  ·  BALANCE: ${shopState.getShards()} ◆`;
     }
+
+    const isPortraitViewport = window.innerHeight > window.innerWidth;
+    portraitHudBar.sync(
+      !isShowcase && isPortraitViewport && state.phase !== 'MATCH_OVER',
+      state,
+      playerNames,
+    );
+    matchOverOverlay.sync(
+      !isShowcase && state.phase === 'MATCH_OVER' && !shopModal.isVisible(),
+      state,
+      playerNames,
+      payoutSummary,
+      !adBonusClaimedThisMatch,
+    );
 
     fx.update(rawDt, state.players);
     renderer.render(

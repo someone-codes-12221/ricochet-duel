@@ -86,6 +86,7 @@ export interface PersistedShopData {
   bounties: BountyProgress[];
   bountyRotationIndex: number;
   mythicTrialActive: boolean;
+  playerName?: string;
 }
 
 export interface MatchPayout {
@@ -367,6 +368,40 @@ export class ShopStateManager {
 
   public getShards(): number {
     return this.data.shards;
+  }
+
+  public static sanitizePlayerName(raw: string): string | null {
+    const cleaned = raw
+      .replace(/[\u0000-\u001F\u007F<>]/g, '')
+      .replace(/[^A-Za-z0-9 _\-.]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 16)
+      .toUpperCase();
+    return cleaned.length >= 2 ? cleaned : null;
+  }
+
+  public getCustomPlayerName(): string | null {
+    if (!this.data.playerName) return null;
+    return ShopStateManager.sanitizePlayerName(this.data.playerName);
+  }
+
+  public setCustomPlayerName(raw: string): string | null {
+    const sanitized = ShopStateManager.sanitizePlayerName(raw);
+    if (!sanitized) return null;
+    this.data.playerName = sanitized;
+    this.save();
+    return sanitized;
+  }
+
+  public getResolvedPlayerName(cgName?: string | null): string {
+    const custom = this.getCustomPlayerName();
+    if (custom) return custom;
+    if (cgName) {
+      const sanitizedCg = ShopStateManager.sanitizePlayerName(cgName);
+      if (sanitizedCg) return sanitizedCg;
+    }
+    return 'PLAYER 1';
   }
 
   public getCurrentStreak(): number {

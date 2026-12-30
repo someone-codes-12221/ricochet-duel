@@ -82,6 +82,7 @@ export interface NetRoomSnapshot {
 
 export type ClientToDuelMessage =
   | { type: 'join'; name: string; loadout: NetCosmeticLoadout }
+  | { type: 'update_name'; name: string }
   | { type: 'input'; input: PlayerInput }
   | { type: 'rematch' };
 

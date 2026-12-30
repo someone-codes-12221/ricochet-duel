@@ -29,6 +29,18 @@ const DISCONNECT_GRACE_MS = 4000;
 const TICK_MS = 1000 / 60;
 const SNAPSHOT_EVERY_N_TICKS = 3; // 60Hz / 3 = 20Hz snapshots
 
+function sanitizeServerName(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const cleaned = raw
+    .replace(/[\u0000-\u001F\u007F<>]/g, '')
+    .replace(/[^A-Za-z0-9 _\-.]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 16)
+    .toUpperCase();
+  return cleaned.length >= 2 ? cleaned : fallback;
+}
+
 interface SlotState {
   meta: NetPlayerMeta;
   connId: string | null;
@@ -345,8 +357,18 @@ export class DuelRoom extends Server {
     }
 
     if (parsed.type === 'join') {
-      slot.meta.name = (parsed.name || `PLAYER ${slotIdx + 1}`).trim().slice(0, 16).toUpperCase();
+      slot.meta.name = sanitizeServerName(parsed.name, `PLAYER ${slotIdx + 1}`);
       slot.meta.loadout = parsed.loadout ?? { ...DEFAULT_LOADOUT };
+      this.broadcastMsg({
+        type: 'roster',
+        players: this.buildRoster(),
+        waiting: !(this.slots[0] && this.slots[1]),
+      });
+      return;
+    }
+
+    if (parsed.type === 'update_name') {
+      slot.meta.name = sanitizeServerName(parsed.name, `PLAYER ${slotIdx + 1}`);
       this.broadcastMsg({
         type: 'roster',
         players: this.buildRoster(),

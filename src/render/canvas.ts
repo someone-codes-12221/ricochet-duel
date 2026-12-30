@@ -76,6 +76,7 @@ export class GameRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private resizeObserver: ResizeObserver | null = null;
+  private hideCanvasMatchOver = true;
 
   public transform: ViewportTransform = {
     scale: 1,
@@ -150,16 +151,25 @@ export class GameRenderer {
     this.canvas.width = Math.max(1, Math.round(cssW * dpr));
     this.canvas.height = Math.max(1, Math.round(cssH * dpr));
 
-    const availBufW = Math.max(1, this.canvas.width - (safeArea.left + safeArea.right) * dpr);
-    const availBufH = Math.max(1, this.canvas.height - (safeArea.top + safeArea.bottom) * dpr);
+    const sidePad = isPortrait ? 4 : 0;
+    const topHudReserve = isPortrait ? 64 : 0;
+    const availBufW = Math.max(
+      1,
+      this.canvas.width - (safeArea.left + safeArea.right + sidePad * 2) * dpr,
+    );
+    const availBufH = Math.max(
+      1,
+      this.canvas.height - (safeArea.top + safeArea.bottom + topHudReserve) * dpr,
+    );
 
     const backingScale = Math.min(availBufW / LOGICAL_WIDTH, availBufH / LOGICAL_HEIGHT);
     const renderedBufW = LOGICAL_WIDTH * backingScale;
     const renderedBufH = LOGICAL_HEIGHT * backingScale;
 
-    const backingOffsetX = safeArea.left * dpr + (availBufW - renderedBufW) / 2;
+    const backingOffsetX =
+      (safeArea.left + sidePad) * dpr + (availBufW - renderedBufW) / 2;
     const backingOffsetY = isPortrait
-      ? safeArea.top * dpr + Math.min(28 * dpr, Math.max(0, (availBufH - renderedBufH) * 0.14))
+      ? (safeArea.top + topHudReserve) * dpr + Math.min(10 * dpr, Math.max(0, (availBufH - renderedBufH) * 0.04))
       : safeArea.top * dpr + (availBufH - renderedBufH) / 2;
 
     this.transform = {
@@ -227,8 +237,6 @@ export class GameRenderer {
     const ctx = this.ctx;
     const {
       dpr,
-      scale,
-      offsetY,
       backingScale,
       backingOffsetX,
       backingOffsetY,
@@ -282,15 +290,17 @@ export class GameRenderer {
     }
     this.drawSuddenDeathBorder(ctx, state, fx);
     if (!hideHud) {
-      this.drawHud(
-        ctx,
-        state,
-        fx,
-        isMuted,
-        touchState?.enabled ?? false,
-        isBotMatch,
-        renderOpts.playerNames,
-      );
+      if (!isPortrait) {
+        this.drawHud(
+          ctx,
+          state,
+          fx,
+          isMuted,
+          touchState?.enabled ?? false,
+          isBotMatch,
+          renderOpts.playerNames,
+        );
+      }
       if (renderOpts.botToast) {
         this.drawBotToast(ctx, renderOpts.botToast.text, renderOpts.botToast.alpha);
       }
@@ -315,46 +325,9 @@ export class GameRenderer {
 
     ctx.restore();
 
-    if (isPortrait) {
-      this.drawPortraitBanner(ctx, cssW, cssH, dpr, offsetY + LOGICAL_HEIGHT * scale);
-    }
-
     if (touchState && touchState.enabled && showTouch) {
       renderTouchOverlay(ctx, cssW, cssH, dpr, touchState, state.players[0]);
     }
-  }
-
-  private drawPortraitBanner(
-    ctx: CanvasRenderingContext2D,
-    cssW: number,
-    cssH: number,
-    dpr: number,
-    arenaBottomCssY: number,
-  ): void {
-    const spaceBelow = cssH - arenaBottomCssY;
-    if (spaceBelow < 48) return;
-
-    ctx.save();
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-    const bannerW = Math.min(260, cssW - 32);
-    const bannerH = 30;
-    const bx = (cssW - bannerW) / 2;
-    const by = arenaBottomCssY + Math.min(18, Math.max(8, spaceBelow * 0.08));
-
-    ctx.fillStyle = 'rgba(255, 184, 0, 0.14)';
-    ctx.fillRect(bx, by, bannerW, bannerH);
-    ctx.strokeStyle = PALETTE.amber;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(bx, by, bannerW, bannerH);
-
-    ctx.font = `900 12px ${FONT_FAMILY}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = PALETTE.amber;
-    ctx.fillText('ROTATE FOR BEST VIEW', cssW / 2, by + bannerH / 2);
-
-    ctx.restore();
   }
 
   private drawArenaFloor(ctx: CanvasRenderingContext2D, state: GameState): void {
@@ -1130,7 +1103,7 @@ export class GameRenderer {
       this.drawDraftOverlay(ctx, state, isBotMatch);
     }
 
-    if (state.phase === 'MATCH_OVER' && state.matchWinner !== null) {
+    if (state.phase === 'MATCH_OVER' && state.matchWinner !== null && !this.hideCanvasMatchOver) {
       const winnerColor = state.matchWinner === 0 ? PALETTE.p1 : PALETTE.p2;
       const label =
         state.matchWinner === 0

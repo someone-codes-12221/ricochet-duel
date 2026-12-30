@@ -39,6 +39,7 @@ export interface TitleScreenCallbacks {
   onOpenShop: () => void;
   onLaunchTransition?: () => void;
   onParallax?: (normX: number, normY: number) => void;
+  onNameChange?: (name: string) => void;
 }
 
 export interface PauseScreenCallbacks {
@@ -744,6 +745,45 @@ function injectSharedUiStyles(): void {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
+
+    @media (max-height: 520px) and (orientation: landscape) {
+      .rd-shop-box {
+        width: 100vw;
+        height: 100dvh;
+        max-height: 100dvh;
+        border-radius: 0;
+        padding: 4px 10px;
+      }
+      .rd-shop-head {
+        min-height: 40px;
+        max-height: 44px;
+        padding: 2px 0;
+        flex-wrap: nowrap;
+        gap: 6px;
+      }
+      .rd-shop-body {
+        grid-template-columns: 40% 60%;
+        gap: 10px;
+        min-height: 0;
+      }
+      .rd-shop-preview-col {
+        padding: 6px;
+        gap: 6px;
+        min-height: 0;
+      }
+      .rd-shop-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+      }
+    }
+
+    @media (max-width: 680px) and (max-height: 520px) and (orientation: landscape) {
+      .rd-shop-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
   `;
   document.head.appendChild(style);
 }
@@ -793,6 +833,10 @@ export class TitleScreen {
   private friendWaitingBox!: HTMLDivElement;
   private friendSetupBox!: HTMLDivElement;
   private currentFriendRoomId = '';
+  private currentDisplayName = 'PLAYER 1';
+  private nameEditorModal!: HTMLDivElement;
+  private settingsNameVal: HTMLSpanElement | null = null;
+  private friendNameVal: HTMLSpanElement | null = null;
 
   constructor(
     shop: ShopStateManager,
@@ -828,7 +872,14 @@ export class TitleScreen {
     dot.className = 'rd-status-dot';
 
     this.usernameLabel = document.createElement('span');
-    this.usernameLabel.textContent = 'GUEST';
+    this.usernameLabel.textContent = 'PLAYER 1 ✎';
+    this.usernameLabel.style.cssText =
+      'cursor:pointer;display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border-radius:4px;transition:background 0.15s ease;';
+    this.usernameLabel.title = 'Edit Player Name';
+    this.usernameLabel.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      this.openNameEditor();
+    });
 
     this.streakLabel = document.createElement('span');
     this.streakLabel.className = 'rd-rail-streak';
@@ -1306,7 +1357,33 @@ export class TitleScreen {
       'font-family:ui-monospace,monospace;font-size:11px;color:#9BA4B8;line-height:1.4;border-top:1px solid #232838;padding-top:8px;';
     credits.textContent = 'RICOCHET DUEL · 60HZ DETERMINISTIC ENGINE · CLOUDFLARE PARTYSERVER';
 
+    const nameRow = document.createElement('div');
+    nameRow.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background:#111319;border:1px solid #232838;border-radius:8px;';
+    const nameRowLabel = document.createElement('div');
+    nameRowLabel.style.cssText = 'display:flex;flex-direction:column;gap:2px;';
+    nameRowLabel.innerHTML =
+      '<span style="font-family:system-ui,sans-serif;font-size:11px;font-weight:700;color:#9BA4B8;letter-spacing:0.06em;">PLAYER NAME</span>';
+    const nameRowVal = document.createElement('span');
+    nameRowVal.style.cssText =
+      'font-family:system-ui,sans-serif;font-size:14px;font-weight:800;color:#F8FAFC;letter-spacing:0.04em;';
+    nameRowVal.textContent = this.currentDisplayName;
+    nameRowLabel.appendChild(nameRowVal);
+    const editNameBtn = document.createElement('button');
+    editNameBtn.type = 'button';
+    editNameBtn.className = 'rd-mini-btn';
+    editNameBtn.style.minHeight = '38px';
+    editNameBtn.textContent = 'EDIT';
+    editNameBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      modal.classList.add('rd-hidden');
+      this.openNameEditor();
+    });
+    nameRow.appendChild(nameRowLabel);
+    nameRow.appendChild(editNameBtn);
+
     box.appendChild(head);
+    box.appendChild(nameRow);
     box.appendChild(makeSlider('SFX VOLUME', audioManager.getSfxVolume(), (v) => audioManager.setSfxVolume(v)));
     box.appendChild(makeSlider('BGM VOLUME', audioManager.getBgmVolume(), (v) => audioManager.setBgmVolume(v)));
     box.appendChild(muteBtn);
@@ -1343,9 +1420,109 @@ export class TitleScreen {
   }
 
   public setUsername(name: string): void {
-    const clean = name.trim();
-    this.usernameLabel.textContent =
-      clean && clean.toUpperCase() !== 'PLAYER 1' ? clean.toUpperCase().slice(0, 16) : 'GUEST';
+    const clean = name.trim().slice(0, 16).toUpperCase();
+    this.currentDisplayName = clean || 'PLAYER 1';
+    this.usernameLabel.textContent = `${this.currentDisplayName} ✎`;
+    if (this.settingsNameVal) this.settingsNameVal.textContent = this.currentDisplayName;
+    if (this.friendNameVal) this.friendNameVal.textContent = this.currentDisplayName;
+  }
+
+  public openNameEditor(): void {
+    if (!this.nameEditorModal) {
+      this.nameEditorModal = this.buildNameEditorModal();
+      document.body.appendChild(this.nameEditorModal);
+    }
+    const inputEl = this.nameEditorModal.querySelector('input') as HTMLInputElement | null;
+    if (inputEl) {
+      inputEl.value = this.currentDisplayName;
+    }
+    this.nameEditorModal.classList.remove('rd-hidden');
+    window.setTimeout(() => {
+      inputEl?.focus();
+      inputEl?.select();
+    }, 30);
+  }
+
+  private buildNameEditorModal(): HTMLDivElement {
+    const modal = document.createElement('div');
+    modal.className = 'rd-modal-backdrop rd-hidden';
+    modal.style.zIndex = '60';
+
+    const box = document.createElement('div');
+    box.className = 'rd-modal-box';
+    box.style.width = 'min(92vw, 380px)';
+    box.style.height = 'auto';
+    box.style.gap = '12px';
+
+    const head = document.createElement('div');
+    head.className = 'rd-panel-head';
+    head.innerHTML = '<span>EDIT PLAYER NAME</span>';
+
+    const inputEl = document.createElement('input');
+    inputEl.type = 'text';
+    inputEl.maxLength = 16;
+    inputEl.placeholder = 'PLAYER 1';
+    inputEl.style.cssText =
+      'width:100%;box-sizing:border-box;min-height:46px;padding:10px 14px;background:#090A0E;border:2px solid #2A3142;border-radius:8px;color:#F8FAFC;font-family:"Barlow Condensed",system-ui,sans-serif;font-size:20px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;outline:none;';
+
+    const hint = document.createElement('div');
+    hint.style.cssText =
+      'font-family:system-ui,sans-serif;font-size:11px;color:#9BA4B8;line-height:1.3;';
+    hint.textContent = '2–16 chars (A-Z, 0-9, _ - . space). Synced to saves & online rooms.';
+
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;gap:10px;';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'rd-mini-btn';
+    cancelBtn.style.cssText = 'flex:1;min-height:46px;font-size:15px;font-weight:800;';
+    cancelBtn.textContent = 'CANCEL';
+    cancelBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      modal.classList.add('rd-hidden');
+    });
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'rd-menu-btn rd-primary';
+    saveBtn.style.cssText =
+      'flex:1;min-height:46px;font-size:16px;font-weight:800;background:#00E5FF;color:#090A0E;border:none;border-radius:8px;';
+    saveBtn.textContent = 'SAVE';
+
+    const commitSave = (): void => {
+      const sanitized = this.shop.setCustomPlayerName(inputEl.value);
+      if (!sanitized) {
+        showGlobalToast('NAME MUST BE AT LEAST 2 CHARACTERS');
+        return;
+      }
+      void audioManager.playSfx('ui_click');
+      this.setUsername(sanitized);
+      this.callbacks.onNameChange?.(sanitized);
+      modal.classList.add('rd-hidden');
+      showGlobalToast(`NAME SAVED: ${sanitized}`);
+    };
+
+    saveBtn.addEventListener('click', commitSave);
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitSave();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        modal.classList.add('rd-hidden');
+      }
+    });
+
+    btnRow.appendChild(cancelBtn);
+    btnRow.appendChild(saveBtn);
+
+    box.appendChild(head);
+    box.appendChild(inputEl);
+    box.appendChild(hint);
+    box.appendChild(btnRow);
+    modal.appendChild(box);
+    return modal;
   }
 
   public showSearchingStatus(text: string): void {
@@ -1409,6 +1586,28 @@ export class TitleScreen {
     // Setup view: Create Room OR Join Code
     this.friendSetupBox = document.createElement('div');
     this.friendSetupBox.style.cssText = 'display:flex;flex-direction:column;gap:12px;';
+
+    const friendNameRow = document.createElement('div');
+    friendNameRow.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:#111319;border:1px solid #232838;border-radius:8px;';
+    const friendNameLeft = document.createElement('div');
+    friendNameLeft.style.cssText = 'display:flex;align-items:center;gap:6px;font-family:system-ui,sans-serif;font-size:12px;color:#9BA4B8;font-weight:700;';
+    friendNameLeft.innerHTML = '<span>NAME:</span>';
+    this.friendNameVal = document.createElement('span');
+    this.friendNameVal.style.cssText = 'color:#F8FAFC;font-weight:800;font-size:13px;';
+    this.friendNameVal.textContent = this.currentDisplayName;
+    friendNameLeft.appendChild(this.friendNameVal);
+    const friendEditBtn = document.createElement('button');
+    friendEditBtn.type = 'button';
+    friendEditBtn.className = 'rd-mini-btn';
+    friendEditBtn.textContent = 'EDIT';
+    friendEditBtn.addEventListener('click', () => {
+      void audioManager.playSfx('ui_click');
+      this.openNameEditor();
+    });
+    friendNameRow.appendChild(friendNameLeft);
+    friendNameRow.appendChild(friendEditBtn);
+    this.friendSetupBox.appendChild(friendNameRow);
 
     const createBtn = document.createElement('button');
     createBtn.type = 'button';

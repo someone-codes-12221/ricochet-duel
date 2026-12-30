@@ -217,6 +217,12 @@ export class PartyTransport implements Transport {
     }
   }
 
+  public sendNameUpdate(name: string): void {
+    if (!this.socket || !this.connected) return;
+    const msg: ClientToDuelMessage = { type: 'update_name', name };
+    this.socket.send(JSON.stringify(msg));
+  }
+
   public requestRematch(): void {
     if (!this.socket || !this.connected) return;
     const msg: ClientToDuelMessage = { type: 'rematch' };
