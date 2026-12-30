@@ -93,11 +93,20 @@ class CrazyGamesPlatform {
       return;
     }
     try {
+      let initCompleted = false;
+      const initPromise = sdk
+        .init()
+        .then(() => {
+          initCompleted = true;
+        })
+        .catch(() => {
+          initCompleted = false;
+        });
       await Promise.race([
-        sdk.init(),
-        new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+        initPromise,
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
       ]);
-      this.available = sdk.environment !== 'disabled';
+      this.available = initCompleted && sdk.environment !== 'disabled';
     } catch {
       this.available = false;
     }

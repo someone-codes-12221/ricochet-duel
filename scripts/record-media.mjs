@@ -112,7 +112,14 @@ async function captureCover(browser, filename, width, height, scaleArena = 1) {
   console.log(`Saved cover: ${outPath}`);
 }
 
-async function captureVideo(browser, outName, width, height, durationMs = 16000) {
+async function captureVideo(
+  browser,
+  outName,
+  width,
+  height,
+  durationMs = 16000,
+  mapId = 'prism_octagon',
+) {
   const videoSubDir = path.join(TMP_VIDEO_DIR, `${width}x${height}`);
   fs.mkdirSync(videoSubDir, { recursive: true });
 
@@ -123,37 +130,13 @@ async function captureVideo(browser, outName, width, height, durationMs = 16000)
   });
   const page = await context.newPage();
   await seedMythicLoadout(page);
-  await page.goto(PREVIEW_URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('#rd-title-screen');
+  await page.goto(`${PREVIEW_URL}?showcase=1&map=${encodeURIComponent(mapId)}`, {
+    waitUntil: 'networkidle',
+  });
+  await page.waitForSelector('#game-canvas');
 
-  // Start a TRICKSHOT Bot match immediately so we capture live HUD, combat, bank shots, & draft
-  await page.locator('#rd-title-screen button:has-text("TRICKSHOT")').first().click();
-  await page.locator('#rd-title-screen button:has-text("VS BOT")').first().click();
-
-  // Scripted showcase inputs (move, aim, shoot, dash) over durationMs
-  const start = Date.now();
-  let step = 0;
-  while (Date.now() - start < durationMs) {
-    step += 1;
-    const keys = ['KeyW', 'KeyD', 'KeyS', 'KeyA'];
-    const moveKey = keys[step % keys.length];
-    await page.keyboard.down(moveKey);
-    await page.mouse.move(width * (0.55 + 0.2 * Math.sin(step)), height * (0.45 + 0.2 * Math.cos(step)));
-    await page.mouse.down();
-    await page.waitForTimeout(120);
-    await page.mouse.up();
-    if (step % 4 === 0) {
-      await page.keyboard.press('Space');
-    }
-    // If CRT draft appears, pick card 1 or 2 after a brief showcase beat
-    const draftVisible = await page.locator('.rd-draft-card').first().isVisible().catch(() => false);
-    if (draftVisible) {
-      await page.waitForTimeout(600);
-      await page.keyboard.press('Digit1');
-    }
-    await page.waitForTimeout(280);
-    await page.keyboard.up(moveKey);
-  }
+  // Let the two aggressive upgraded AIs battle in the openish arena
+  await page.waitForTimeout(durationMs);
 
   const videoPath = await page.video()?.path();
   await context.close();
@@ -215,8 +198,8 @@ async function main() {
     await captureCover(browser, 'cover-portrait-800x1200.png', 800, 1200, 1.45);
     await captureCover(browser, 'cover-square-800x800.png', 800, 800, 1.42);
 
-    await captureVideo(browser, 'preview-landscape-16x9.mp4', 1280, 720, 16000);
-    await captureVideo(browser, 'preview-portrait-2x3.mp4', 800, 1200, 16000);
+    await captureVideo(browser, 'preview-landscape-16x9.mp4', 1280, 720, 16000, 'open_arena');
+    await captureVideo(browser, 'preview-portrait-2x3.mp4', 800, 1200, 16000, 'open_arena');
 
     await browser.close();
   } finally {

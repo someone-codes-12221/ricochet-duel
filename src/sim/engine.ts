@@ -78,8 +78,8 @@ function createPlayer(
   return player;
 }
 
-export function createMatchState(seed = 1337): GameState {
-  const { map, nextRngState } = getMapForRound(1, null, seed | 0);
+export function createMatchState(seed = 1337, initialMapId?: string): GameState {
+  const { map, nextRngState } = getMapForRound(1, null, seed | 0, initialMapId);
   return {
     tick: 0,
     round: 1,

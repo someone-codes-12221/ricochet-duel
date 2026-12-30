@@ -14,7 +14,7 @@ import { getBotCosmeticLoadout } from './render/cosmetics';
 import { ensureFontsLoaded } from './render/fonts';
 import { FxManager } from './render/fx';
 import { TitleBackdrop } from './render/titleBackdrop';
-import { CARD_MAP } from './sim/cards';
+import { applyCardToPlayer, CARD_MAP } from './sim/cards';
 import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './sim/engine';
 import type { GameState, SimEvent } from './sim/types';
 import { DraftOverlay } from './ui/draftOverlay';
@@ -68,11 +68,17 @@ async function bootstrap(): Promise<void> {
   await ensureFontsLoaded();
   shopState.setStorageAdapter(crazyGames.createCloudStorageAdapter());
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const isShowcase = urlParams.has('showcase');
+  const showcaseMapId = urlParams.get('map') ?? 'open_arena';
+
   const renderer = new GameRenderer(canvas);
   const fx = new FxManager();
   const titleBackdrop = new TitleBackdrop();
-  document.body.appendChild(titleBackdrop.getElement());
-  titleBackdrop.start();
+  if (!isShowcase) {
+    document.body.appendChild(titleBackdrop.getElement());
+    titleBackdrop.start();
+  }
 
   let adPlaying = false;
   const store = new CrazyGamesPurchaseProvider(shopState, {
@@ -84,12 +90,43 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  let state: GameState = createMatchState(Date.now() | 0);
+  const createShowcaseState = (): GameState => {
+    const s = createMatchState((Date.now() ^ 0x55aa55aa) | 0, showcaseMapId);
+    // Give both aggressive AIs visually exciting upgrades
+    applyCardToPlayer(s.players[0], 'mitosis');
+    applyCardToPlayer(s.players[0], 'overclock');
+    applyCardToPlayer(s.players[0], 'ricochet_plus');
+    applyCardToPlayer(s.players[0], 'aegis_plating');
+
+    applyCardToPlayer(s.players[1], 'scatter');
+    applyCardToPlayer(s.players[1], 'magnetic_arc');
+    applyCardToPlayer(s.players[1], 'overclock');
+    applyCardToPlayer(s.players[1], 'aegis_plating');
+    return s;
+  };
+
+  let state: GameState = isShowcase ? createShowcaseState() : createMatchState(Date.now() | 0);
 
   let currentMode: GameMode = 'bot';
   const bot = new SmartBot('SHARP', (Date.now() ^ 0x9e3779b9) | 0);
   let botLoadout: EquippedLoadout = getBotCosmeticLoadout('SHARP', Date.now() | 0);
 
+  const showcaseBot0 = new SmartBot('TRICKSHOT', 7771, true);
+  const showcaseBot1 = new SmartBot('TRICKSHOT', 8882, true);
+  const showcaseLoadouts: [EquippedLoadout, EquippedLoadout] = [
+    {
+      skin: 'skin_seraph',
+      trail: 'trail_lightning',
+      killFx: 'kill_eclipse',
+      parryFx: 'parry_chrono',
+    },
+    {
+      skin: 'skin_crown',
+      trail: 'trail_prism',
+      killFx: 'kill_nova',
+      parryFx: 'parry_diamond',
+    },
+  ];
   let botToastText = '';
   let botToastTimer = 0;
 
@@ -105,6 +142,9 @@ async function bootstrap(): Promise<void> {
     currentMode === 'online' && activeTransport ? activeTransport.getLocalSlot() : 0;
 
   const getActiveLoadouts = (): [EquippedLoadout, EquippedLoadout] => {
+    if (isShowcase) {
+      return showcaseLoadouts;
+    }
     const p1Loadout = shopState.getEquipped();
     if (currentMode === 'online' && activeTransport) {
       const roster = activeTransport.getRoster();
@@ -124,6 +164,9 @@ async function bootstrap(): Promise<void> {
   };
 
   const getPlayerNames = (): [string, string] => {
+    if (isShowcase) {
+      return ['KAI', 'ZANE'];
+    }
     if (currentMode === 'online' && activeTransport) {
       const roster = activeTransport.getRoster();
       return [roster[0]?.name ?? 'PLAYER 1', roster[1]?.name ?? 'PLAYER 2'];
@@ -196,7 +239,11 @@ async function bootstrap(): Promise<void> {
           break;
         case 'card_pick':
           void audioManager.playSfx('card_pick');
-          if (currentMode === 'bot' && ev.playerId === 1) {
+          if (isShowcase) {
+            const picker = ev.playerId === 0 ? 'KAI' : 'ZANE';
+            botToastText = `${picker} PICKED: ${CARD_MAP[ev.cardId].name}`;
+            botToastTimer = 2.6;
+          } else if (currentMode === 'bot' && ev.playerId === 1) {
             botToastText = `BOT PICKED: ${CARD_MAP[ev.cardId].name}`;
             botToastTimer = 2.6;
           } else if (currentMode === 'online' && ev.playerId !== localSlot) {
@@ -205,6 +252,8 @@ async function bootstrap(): Promise<void> {
           break;
         case 'round_start':
           bot.resetForRound();
+          showcaseBot0.resetForRound();
+          showcaseBot1.resetForRound();
           break;
         case 'round_end':
           if (ev.winnerId === localSlot) {
@@ -625,7 +674,12 @@ async function bootstrap(): Promise<void> {
   });
 
   audioManager.preloadAll();
-  void audioManager.playBgm('menu');
+  if (isShowcase) {
+    titleScreen.hide();
+    fx.resetForRound(state.players[0].hp, state.players[1].hp);
+  } else {
+    void audioManager.playBgm('menu');
+  }
   crazyGames.loadingStop();
 
   let lastTime = performance.now();
@@ -683,11 +737,27 @@ async function bootstrap(): Promise<void> {
       } else {
         accumulator += rawDt;
         while (accumulator >= FIXED_DT) {
-          const humanInputs = input.sampleInputs(state);
-          const inputs: [typeof humanInputs[0], typeof humanInputs[1]] =
-            currentMode === 'bot'
-              ? [humanInputs[0], bot.decideInput(state, 1, FIXED_DT)]
-              : humanInputs;
+          if (isShowcase && state.phase === 'MATCH_OVER') {
+            state = createShowcaseState();
+            fx.resetForRound(state.players[0].hp, state.players[1].hp);
+            showcaseBot0.resetForRound();
+            showcaseBot1.resetForRound();
+          }
+
+          const inputs = isShowcase
+            ? ([
+                showcaseBot0.decideInput(state, 0, FIXED_DT),
+                showcaseBot1.decideInput(state, 1, FIXED_DT),
+              ] as [ReturnType<SmartBot['decideInput']>, ReturnType<SmartBot['decideInput']>])
+            : (() => {
+                const humanInputs = input.sampleInputs(state);
+                return currentMode === 'bot'
+                  ? ([humanInputs[0], bot.decideInput(state, 1, FIXED_DT)] as [
+                      typeof humanInputs[0],
+                      typeof humanInputs[1],
+                    ])
+                  : humanInputs;
+              })();
 
           stepSimulation(state, inputs, FIXED_DT);
 
@@ -704,16 +774,19 @@ async function bootstrap(): Promise<void> {
 
     const isDraft = state.phase === 'DRAFT';
     const isLocalDrafter =
+      !isShowcase &&
       isDraft &&
       state.draftPlayerId !== null &&
       (currentMode === 'local2p' || state.draftPlayerId === localSlot);
     const drafterLabel =
       state.draftPlayerId !== null
-        ? currentMode === 'online'
+        ? isShowcase
           ? playerNames[state.draftPlayerId]
-          : currentMode === 'bot' && state.draftPlayerId === 1
-            ? 'BOT'
-            : `PLAYER ${state.draftPlayerId + 1}`
+          : currentMode === 'online'
+            ? playerNames[state.draftPlayerId]
+            : currentMode === 'bot' && state.draftPlayerId === 1
+              ? 'BOT'
+              : `PLAYER ${state.draftPlayerId + 1}`
         : 'OPPONENT';
 
     draftOverlay.sync(

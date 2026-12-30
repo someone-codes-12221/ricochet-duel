@@ -230,11 +230,33 @@ function cloneMap(m: MapDefinition): MapDefinition {
   };
 }
 
+const OPEN_ARENA_MAP: MapDefinition = {
+  id: 'open_arena',
+  name: 'OPEN ARENA',
+  spawns: [
+    { x: 180, y: 385 },
+    { x: 1100, y: 385 },
+  ],
+  walls: [...makeCornerWedges('oa', 85)],
+  bumpers: [],
+};
+
 export function getMapForRound(
   round: number,
   prevMapId: string | null,
   rngState: number,
+  preferredMapId?: string,
 ): { map: MapDefinition; nextRngState: number } {
+  if (preferredMapId === 'open_arena') {
+    return { map: cloneMap(OPEN_ARENA_MAP), nextRngState: rngState };
+  }
+  if (preferredMapId) {
+    const preferred = ALL_MAPS.find((m) => m.id === preferredMapId);
+    if (preferred) {
+      return { map: cloneMap(preferred), nextRngState: rngState };
+    }
+  }
+
   if (round === 1) {
     return { map: cloneMap(ALL_MAPS[0]), nextRngState: rngState };
   }

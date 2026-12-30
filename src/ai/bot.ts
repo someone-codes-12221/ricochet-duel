@@ -66,6 +66,21 @@ const TIER_CONFIGS: Record<BotTier, TierConfig> = {
   },
 };
 
+const AGGRESSIVE_CONFIG: TierConfig = {
+  reactionDelay: 0.06,
+  aimJitterRad: 1.5 * DEG_TO_RAD,
+  postReloadPauseMin: 0,
+  postReloadPauseMax: 0.02,
+  dodgeNoticeChance: 0.92,
+  dodgeLookahead: 0.44,
+  parryChance: 0.68,
+  bankUseChance: 0.95,
+  bankSamples: 32,
+  turnSpeedRadPerSec: 18.0,
+  dodgeSelfBounced: true,
+  multiBouncePredict: true,
+};
+
 const CARD_PRIORITY: Record<CardId, number> = {
   mitosis: 10,
   overclock: 9.5,
@@ -114,11 +129,13 @@ function moveAngleToward(current: number, target: number, maxStep: number): numb
 
 export class SmartBot {
   private tier: BotTier;
+  private aggressive: boolean;
   private rngState: number;
   private reactionTimer = 0;
   private strafeTimer = 0;
   private strafeSign = 1;
   private draftWaitTimer = 0;
+  private aggressiveDashTimer = 0.8;
 
   private postReloadPauseTimer = 0;
   private wasReloading = false;
@@ -131,9 +148,10 @@ export class SmartBot {
   private bulletNoticeMap = new Map<number, boolean>();
   private bulletParryRollMap = new Map<number, boolean>();
 
-  constructor(tier: BotTier = 'SHARP', seed = 4242) {
+  constructor(tier: BotTier = 'SHARP', seed = 4242, aggressive = false) {
     this.tier = tier;
     this.rngState = seed | 0;
+    this.aggressive = aggressive;
   }
 
   public getTier(): BotTier {
@@ -148,6 +166,7 @@ export class SmartBot {
     this.reactionTimer = 0;
     this.strafeTimer = 0;
     this.draftWaitTimer = 0;
+    this.aggressiveDashTimer = 0.6 + this.rand() * 0.6;
     this.postReloadPauseTimer = 0;
     this.wasReloading = false;
     this.cachedWantsFire = false;
@@ -164,7 +183,7 @@ export class SmartBot {
   public decideInput(state: GameState, botId: 0 | 1, dt: number): PlayerInput {
     const bot = state.players[botId];
     const opp = state.players[botId === 0 ? 1 : 0];
-    const cfg = TIER_CONFIGS[this.tier];
+    const cfg = this.aggressive ? AGGRESSIVE_CONFIG : TIER_CONFIGS[this.tier];
 
     // 1. Bot Card Draft after 1.2s beat
     if (state.phase === 'DRAFT' && state.draftPlayerId === botId) {
@@ -317,7 +336,9 @@ export class SmartBot {
     // 3. Committed Movement (hold strafe 400ms–700ms) + Sudden Death + Wall Avoidance
     this.strafeTimer -= dt;
     if (this.strafeTimer <= 0) {
-      this.strafeTimer = 0.4 + this.rand() * 0.3;
+      this.strafeTimer = this.aggressive
+        ? 0.25 + this.rand() * 0.25
+        : 0.4 + this.rand() * 0.3;
       this.strafeSign = this.rand() < 0.5 ? -1 : 1;
     }
 
@@ -327,6 +348,9 @@ export class SmartBot {
     if (dodgeX !== 0 || dodgeY !== 0) {
       moveX = dodgeX;
       moveY = dodgeY;
+      if (this.aggressive && bot.dashCooldown <= 0 && closestThreatTime < 0.22) {
+        wantsDash = true;
+      }
     } else {
       const toOppX = opp.x - bot.x;
       const toOppY = opp.y - bot.y;
@@ -335,11 +359,24 @@ export class SmartBot {
       const ny = toOppY / oppDist;
 
       let radial = 0;
-      if (oppDist > 430) radial = 0.85;
-      else if (oppDist < 220) radial = -0.85;
+      if (this.aggressive) {
+        if (oppDist > 290) radial = 0.95;
+        else if (oppDist < 140) radial = -0.75;
+      } else {
+        if (oppDist > 430) radial = 0.85;
+        else if (oppDist < 220) radial = -0.85;
+      }
 
       moveX = nx * radial + -ny * this.strafeSign * 0.75;
       moveY = ny * radial + nx * this.strafeSign * 0.75;
+
+      if (this.aggressive && bot.dashCooldown <= 0 && !wantsDash) {
+        this.aggressiveDashTimer -= dt;
+        if (this.aggressiveDashTimer <= 0) {
+          wantsDash = true;
+          this.aggressiveDashTimer = 0.9 + this.rand() * 1.1;
+        }
+      }
     }
 
     if (state.suddenDeathInset > 0) {
