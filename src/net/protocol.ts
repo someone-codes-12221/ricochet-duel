@@ -78,12 +78,14 @@ export interface NetRoomSnapshot {
   bullets: NetBulletSnapshot[];
   destructibleHps: NetWallHpSnapshot[];
   decoys: NetDecoySnapshot[];
+  lastProcessedSeq?: [number, number];
 }
 
 export type ClientToDuelMessage =
   | { type: 'join'; name: string; loadout: NetCosmeticLoadout }
   | { type: 'update_name'; name: string }
-  | { type: 'input'; input: PlayerInput }
+  | { type: 'input'; input: PlayerInput; seq?: number }
+  | { type: 'ping'; t: number }
   | { type: 'rematch' };
 
 export type DuelToClientMessage =
@@ -109,6 +111,10 @@ export type DuelToClientMessage =
       type: 'snapshot';
       snapshot: NetRoomSnapshot;
       events: SimEvent[];
+    }
+  | {
+      type: 'pong';
+      t: number;
     }
   | {
       type: 'opponent_disconnected';

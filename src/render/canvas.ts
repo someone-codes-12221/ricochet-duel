@@ -140,7 +140,8 @@ export class GameRenderer {
   }
 
   public resize(): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches;
+    const dpr = Math.min(window.devicePixelRatio || 1, isCoarse ? 1.5 : 2);
 
     const rect = this.canvas.getBoundingClientRect();
     const cssW = Math.max(1, rect.width > 0 ? rect.width : window.innerWidth);

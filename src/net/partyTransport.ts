@@ -1,6 +1,7 @@
 import PartySocket from 'partysocket';
-import { createMatchState } from '../sim/engine';
+import { createMatchState, PLAYER_FRICTION, PLAYER_MOVE_SPEED } from '../sim/engine';
 import { ALL_MAPS } from '../sim/maps';
+import { resolvePlayerWallCollisions } from '../sim/physics';
 import type { GameState, PlayerInput, SimEvent } from '../sim/types';
 import type {
   ClientToDuelMessage,
@@ -14,7 +15,6 @@ import type { Transport, TransportCallbacks } from './transport';
 
 const INPUT_THROTTLE_MS = 50; // 20 Hz max for continuous move/aim
 const CONNECT_TIMEOUT_MS = 2500;
-const INTERP_BUFFER_MS = 60;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -52,9 +52,32 @@ export class PartyTransport implements Transport {
   private lastSentMoveY = 0;
   private lastSentAim = 0;
 
+  private inputSeq = 0;
+  private rttMs = 45;
+  private jitterMs = 8;
+  private pingTimer: number | null = null;
+  private predX = 0;
+  private predY = 0;
+  private predVx = 0;
+  private predVy = 0;
+  private predInitialized = false;
+  private lastPredMs = 0;
+  private lastLocalInput: PlayerInput = {
+    moveX: 0,
+    moveY: 0,
+    aimAngle: 0,
+    fire: false,
+    dash: false,
+    cardPickIndex: -1,
+  };
+
   constructor(host: string, callbacks: TransportCallbacks) {
     this.host = host;
     this.callbacks = callbacks;
+  }
+
+  public getPingMs(): number {
+    return Math.round(this.rttMs);
   }
 
   public connect(roomId: string, playerName: string, loadout: NetCosmeticLoadout): void {
@@ -97,6 +120,16 @@ export class PartyTransport implements Transport {
       }
       const joinMsg: ClientToDuelMessage = { type: 'join', name: playerName, loadout };
       this.socket?.send(JSON.stringify(joinMsg));
+      if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
+      this.pingTimer = window.setInterval(() => {
+        if (this.socket && this.connected) {
+          try {
+            this.socket.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+          } catch {
+            // Ignore
+          }
+        }
+      }, 2000);
     });
 
     this.socket.addEventListener('message', (ev) => {
@@ -150,6 +183,13 @@ export class PartyTransport implements Transport {
           this.callbacks.onEvents?.(msg.events as SimEvent[]);
         }
         break;
+      case 'pong': {
+        const sampleRtt = Math.max(0, performance.now() - msg.t);
+        const diff = Math.abs(sampleRtt - this.rttMs);
+        this.jitterMs = this.jitterMs * 0.8 + diff * 0.2;
+        this.rttMs = this.rttMs * 0.75 + sampleRtt * 0.25;
+        break;
+      }
       case 'opponent_disconnected':
         this.callbacks.onOpponentDisconnected?.(msg.graceSeconds);
         break;
@@ -192,6 +232,7 @@ export class PartyTransport implements Transport {
   }
 
   public sendInput(input: PlayerInput): void {
+    this.lastLocalInput = input;
     if (!this.socket || !this.connected) return;
     const now = performance.now();
     const isDiscrete = input.fire || input.dash || input.cardPickIndex >= 0;
@@ -209,7 +250,7 @@ export class PartyTransport implements Transport {
     this.lastSentMoveY = input.moveY;
     this.lastSentAim = input.aimAngle;
 
-    const msg: ClientToDuelMessage = { type: 'input', input };
+    const msg: ClientToDuelMessage = { type: 'input', input, seq: ++this.inputSeq };
     try {
       this.socket.send(JSON.stringify(msg));
     } catch {
@@ -246,6 +287,11 @@ export class PartyTransport implements Transport {
       }
       this.socket = null;
     }
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    this.predInitialized = false;
     this.connected = false;
     this.matchActive = false;
     this.baseState = null;
@@ -279,7 +325,8 @@ export class PartyTransport implements Transport {
     const prev = this.prevSnap ?? this.currSnap;
     const curr = this.currSnap;
     const span = Math.max(16, this.currSnapMs - this.prevSnapMs);
-    const renderAt = nowMs - INTERP_BUFFER_MS;
+    const adaptiveDelayMs = Math.max(55, Math.min(130, 45 + this.rttMs * 0.35 + this.jitterMs * 1.5));
+    const renderAt = nowMs - adaptiveDelayMs;
     const rawT = (renderAt - this.prevSnapMs) / span;
     const t = Math.max(0, Math.min(1, rawT));
 
@@ -297,6 +344,9 @@ export class PartyTransport implements Transport {
     s.draftChoices = curr.draftChoices;
     s.draftTimer = curr.draftTimer;
 
+    const predDt = this.lastPredMs > 0 ? Math.min(0.05, Math.max(0, (nowMs - this.lastPredMs) / 1000)) : 0;
+    this.lastPredMs = nowMs;
+
     for (const idx of [0, 1] as const) {
       const pPrev = prev.players[idx];
       const pCurr = curr.players[idx];
@@ -304,10 +354,55 @@ export class PartyTransport implements Transport {
       const dist = Math.hypot(pCurr.x - pPrev.x, pCurr.y - pPrev.y);
       const snapPos = roundReset || dist > 120;
 
-      target.x = snapPos ? pCurr.x : lerp(pPrev.x, pCurr.x, t);
-      target.y = snapPos ? pCurr.y : lerp(pPrev.y, pCurr.y, t);
-      target.vx = pCurr.vx;
-      target.vy = pCurr.vy;
+      if (idx === this.localSlot && s.phase === 'PLAYING' && pCurr.alive) {
+        if (!this.predInitialized || roundReset) {
+          this.predX = pCurr.x;
+          this.predY = pCurr.y;
+          this.predVx = pCurr.vx;
+          this.predVy = pCurr.vy;
+          this.predInitialized = true;
+        } else if (predDt > 0) {
+          const inp = this.lastLocalInput;
+          const mLen = Math.hypot(inp.moveX, inp.moveY);
+          const mx = mLen > 1e-4 ? inp.moveX / mLen : 0;
+          const my = mLen > 1e-4 ? inp.moveY / mLen : 0;
+          const damp = Math.exp(-PLAYER_FRICTION * predDt);
+          this.predVx = this.predVx * damp + mx * PLAYER_MOVE_SPEED * (1 - damp);
+          this.predVy = this.predVy * damp + my * PLAYER_MOVE_SPEED * (1 - damp);
+          this.predX += this.predVx * predDt;
+          this.predY += this.predVy * predDt;
+
+          const resolved = resolvePlayerWallCollisions(
+            this.predX,
+            this.predY,
+            target.radius,
+            s.bounds,
+            s.walls,
+          );
+          this.predX = resolved.x;
+          this.predY = resolved.y;
+
+          const err = Math.hypot(pCurr.x - this.predX, pCurr.y - this.predY);
+          if (err > 18) {
+            this.predX = pCurr.x;
+            this.predY = pCurr.y;
+            this.predVx = pCurr.vx;
+            this.predVy = pCurr.vy;
+          } else if (err > 0.5) {
+            this.predX = lerp(this.predX, pCurr.x, 0.22);
+            this.predY = lerp(this.predY, pCurr.y, 0.22);
+          }
+        }
+        target.x = this.predX;
+        target.y = this.predY;
+        target.vx = this.predVx;
+        target.vy = this.predVy;
+      } else {
+        target.x = snapPos ? pCurr.x : lerp(pPrev.x, pCurr.x, t);
+        target.y = snapPos ? pCurr.y : lerp(pPrev.y, pCurr.y, t);
+        target.vx = pCurr.vx;
+        target.vy = pCurr.vy;
+      }
       target.aimAngle =
         idx === this.localSlot ? localAimAngle : lerpAngle(pPrev.aimAngle, pCurr.aimAngle, t);
       target.hp = pCurr.hp;

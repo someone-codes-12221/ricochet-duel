@@ -300,3 +300,41 @@ export class MatchOverOverlay {
     this.adBtn.style.display = showAdButton ? 'block' : 'none';
   }
 }
+
+export class NetDiagBadge {
+  private root: HTMLDivElement;
+
+  constructor() {
+    this.root = document.createElement('div');
+    this.root.id = 'rd-net-diag';
+    this.root.style.cssText = `
+      position: fixed;
+      bottom: max(6px, env(safe-area-inset-bottom, 6px));
+      right: max(8px, env(safe-area-inset-right, 8px));
+      padding: 3px 7px;
+      border-radius: 5px;
+      background: rgba(9, 10, 14, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      pointer-events: none;
+      z-index: 35;
+      display: none;
+    `;
+    document.body.appendChild(this.root);
+  }
+
+  public sync(visible: boolean, fps: number, pingMs: number): void {
+    this.root.style.display = visible ? 'block' : 'none';
+    if (!visible) return;
+    const f = Math.round(fps);
+    const p = Math.round(pingMs);
+    let color = '#2EE59D';
+    if (p > 150 || f < 35) color = '#FF3B30';
+    else if (p >= 80 || f < 45) color = '#FFB800';
+    this.root.style.color = color;
+    this.root.textContent = `${f} FPS · ${p}ms`;
+  }
+}

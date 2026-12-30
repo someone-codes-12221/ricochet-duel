@@ -27,7 +27,10 @@ const EMPTY_INPUT: PlayerInput = {
 
 const DISCONNECT_GRACE_MS = 4000;
 const TICK_MS = 1000 / 60;
-const SNAPSHOT_EVERY_N_TICKS = 3; // 60Hz / 3 = 20Hz snapshots
+const SNAPSHOT_EVERY_N_TICKS = 2; // 60Hz / 2 = 30Hz snapshots
+
+const r1 = (n: number): number => Math.round(n * 10) / 10;
+const r2 = (n: number): number => Math.round(n * 100) / 100;
 
 function sanitizeServerName(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
@@ -48,6 +51,7 @@ interface SlotState {
   pendingFire: boolean;
   pendingDash: boolean;
   pendingCardPick: number;
+  lastSeq: number;
   rematchReady: boolean;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -59,6 +63,8 @@ export class DuelRoom extends Server {
   private matchSeed = 1337;
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   private pendingEvents: SimEvent[] = [];
+  private lastTickMs = 0;
+  private accumulatorSec = 0;
 
   private sendTo(conn: Connection, msg: DuelToClientMessage): void {
     try {
@@ -87,52 +93,53 @@ export class DuelRoom extends Server {
     return {
       tick: state.tick,
       round: state.round,
-      roundTime: state.roundTime,
+      roundTime: r2(state.roundTime),
       phase: state.phase,
-      phaseTimer: state.phaseTimer,
+      phaseTimer: r2(state.phaseTimer),
       roundWinner: state.roundWinner,
       matchWinner: state.matchWinner,
       mapId: state.mapId,
-      suddenDeathInset: state.suddenDeathInset,
+      suddenDeathInset: r1(state.suddenDeathInset),
       draftPlayerId: state.draftPlayerId,
       draftChoices: state.draftChoices,
-      draftTimer: state.draftTimer,
+      draftTimer: r2(state.draftTimer),
+      lastProcessedSeq: [this.slots[0]?.lastSeq ?? 0, this.slots[1]?.lastSeq ?? 0],
       players: [
         {
           id: 0,
-          x: state.players[0].x,
-          y: state.players[0].y,
-          vx: state.players[0].vx,
-          vy: state.players[0].vy,
-          aimAngle: state.players[0].aimAngle,
+          x: r1(state.players[0].x),
+          y: r1(state.players[0].y),
+          vx: r1(state.players[0].vx),
+          vy: r1(state.players[0].vy),
+          aimAngle: r2(state.players[0].aimAngle),
           hp: state.players[0].hp,
           maxHp: state.players[0].maxHp,
           score: state.players[0].score,
-          reloadTimer: state.players[0].reloadTimer,
-          reloadDuration: state.players[0].reloadDuration,
-          dashCooldown: state.players[0].dashCooldown,
-          dashCooldownDuration: state.players[0].dashCooldownDuration,
-          dashTimer: state.players[0].dashTimer,
-          parryTimer: state.players[0].parryTimer,
+          reloadTimer: r2(state.players[0].reloadTimer),
+          reloadDuration: r2(state.players[0].reloadDuration),
+          dashCooldown: r2(state.players[0].dashCooldown),
+          dashCooldownDuration: r2(state.players[0].dashCooldownDuration),
+          dashTimer: r2(state.players[0].dashTimer),
+          parryTimer: r2(state.players[0].parryTimer),
           alive: state.players[0].alive,
           cards: state.players[0].cards,
         },
         {
           id: 1,
-          x: state.players[1].x,
-          y: state.players[1].y,
-          vx: state.players[1].vx,
-          vy: state.players[1].vy,
-          aimAngle: state.players[1].aimAngle,
+          x: r1(state.players[1].x),
+          y: r1(state.players[1].y),
+          vx: r1(state.players[1].vx),
+          vy: r1(state.players[1].vy),
+          aimAngle: r2(state.players[1].aimAngle),
           hp: state.players[1].hp,
           maxHp: state.players[1].maxHp,
           score: state.players[1].score,
-          reloadTimer: state.players[1].reloadTimer,
-          reloadDuration: state.players[1].reloadDuration,
-          dashCooldown: state.players[1].dashCooldown,
-          dashCooldownDuration: state.players[1].dashCooldownDuration,
-          dashTimer: state.players[1].dashTimer,
-          parryTimer: state.players[1].parryTimer,
+          reloadTimer: r2(state.players[1].reloadTimer),
+          reloadDuration: r2(state.players[1].reloadDuration),
+          dashCooldown: r2(state.players[1].dashCooldown),
+          dashCooldownDuration: r2(state.players[1].dashCooldownDuration),
+          dashTimer: r2(state.players[1].dashTimer),
+          parryTimer: r2(state.players[1].parryTimer),
           alive: state.players[1].alive,
           cards: state.players[1].cards,
         },
@@ -140,11 +147,11 @@ export class DuelRoom extends Server {
       bullets: state.bullets.map((b) => ({
         id: b.id,
         ownerId: b.ownerId,
-        x: b.x,
-        y: b.y,
-        vx: b.vx,
-        vy: b.vy,
-        radius: b.radius,
+        x: r1(b.x),
+        y: r1(b.y),
+        vx: r1(b.vx),
+        vy: r1(b.vy),
+        radius: r1(b.radius),
         bounces: b.bounces,
         parried: b.parried,
       })),
@@ -154,9 +161,9 @@ export class DuelRoom extends Server {
       decoys: state.decoys.map((d) => ({
         id: d.id,
         ownerId: d.ownerId,
-        x: d.x,
-        y: d.y,
-        radius: d.radius,
+        x: r1(d.x),
+        y: r1(d.y),
+        radius: r1(d.radius),
         hp: d.hp,
         maxHp: d.maxHp,
       })),
@@ -198,6 +205,8 @@ export class DuelRoom extends Server {
     });
 
     this.stopLoop();
+    this.lastTickMs = Date.now();
+    this.accumulatorSec = 0;
     this.tickTimer = setInterval(() => this.stepTick(), TICK_MS);
   }
 
@@ -215,34 +224,50 @@ export class DuelRoom extends Server {
       return;
     }
 
-    const i0: PlayerInput = {
-      moveX: s0.input.moveX,
-      moveY: s0.input.moveY,
-      aimAngle: s0.input.aimAngle,
-      fire: s0.pendingFire || s0.input.fire,
-      dash: s0.pendingDash || s0.input.dash,
-      cardPickIndex: s0.pendingCardPick >= 0 ? s0.pendingCardPick : s0.input.cardPickIndex,
-    };
-    const i1: PlayerInput = {
-      moveX: s1.input.moveX,
-      moveY: s1.input.moveY,
-      aimAngle: s1.input.aimAngle,
-      fire: s1.pendingFire || s1.input.fire,
-      dash: s1.pendingDash || s1.input.dash,
-      cardPickIndex: s1.pendingCardPick >= 0 ? s1.pendingCardPick : s1.input.cardPickIndex,
-    };
+    const nowMs = Date.now();
+    const elapsedSec = Math.min(0.1, Math.max(0, (nowMs - this.lastTickMs) / 1000));
+    this.lastTickMs = nowMs;
+    this.accumulatorSec += elapsedSec;
 
-    s0.pendingFire = false;
-    s0.pendingDash = false;
-    s0.pendingCardPick = -1;
-    s1.pendingFire = false;
-    s1.pendingDash = false;
-    s1.pendingCardPick = -1;
-
-    stepSimulation(state, [i0, i1], FIXED_DT);
-    if (state.events.length > 0) {
-      this.pendingEvents.push(...state.events);
+    if (this.accumulatorSec < FIXED_DT) {
+      return;
     }
+
+    let stepped = false;
+    while (this.accumulatorSec >= FIXED_DT) {
+      const i0: PlayerInput = {
+        moveX: s0.input.moveX,
+        moveY: s0.input.moveY,
+        aimAngle: s0.input.aimAngle,
+        fire: s0.pendingFire || s0.input.fire,
+        dash: s0.pendingDash || s0.input.dash,
+        cardPickIndex: s0.pendingCardPick >= 0 ? s0.pendingCardPick : s0.input.cardPickIndex,
+      };
+      const i1: PlayerInput = {
+        moveX: s1.input.moveX,
+        moveY: s1.input.moveY,
+        aimAngle: s1.input.aimAngle,
+        fire: s1.pendingFire || s1.input.fire,
+        dash: s1.pendingDash || s1.input.dash,
+        cardPickIndex: s1.pendingCardPick >= 0 ? s1.pendingCardPick : s1.input.cardPickIndex,
+      };
+
+      s0.pendingFire = false;
+      s0.pendingDash = false;
+      s0.pendingCardPick = -1;
+      s1.pendingFire = false;
+      s1.pendingDash = false;
+      s1.pendingCardPick = -1;
+
+      stepSimulation(state, [i0, i1], FIXED_DT);
+      if (state.events.length > 0) {
+        this.pendingEvents.push(...state.events);
+      }
+      this.accumulatorSec -= FIXED_DT;
+      stepped = true;
+    }
+
+    if (!stepped) return;
 
     const hasInstantEvent = this.pendingEvents.some(
       (ev) =>
@@ -311,6 +336,7 @@ export class DuelRoom extends Server {
         pendingFire: false,
         pendingDash: false,
         pendingCardPick: -1,
+        lastSeq: 0,
         rematchReady: false,
         disconnectTimer: null,
       };
@@ -377,9 +403,17 @@ export class DuelRoom extends Server {
       return;
     }
 
+    if (parsed.type === 'ping') {
+      this.sendTo(conn, { type: 'pong', t: parsed.t });
+      return;
+    }
+
     if (parsed.type === 'input') {
       const inp = parsed.input;
       slot.input = inp;
+      if (typeof parsed.seq === 'number') {
+        slot.lastSeq = parsed.seq;
+      }
       if (inp.fire) slot.pendingFire = true;
       if (inp.dash) slot.pendingDash = true;
       if (inp.cardPickIndex >= 0) slot.pendingCardPick = inp.cardPickIndex;

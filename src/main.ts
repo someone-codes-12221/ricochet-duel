@@ -18,7 +18,7 @@ import { applyCardToPlayer, CARD_MAP } from './sim/cards';
 import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './sim/engine';
 import type { GameState, SimEvent } from './sim/types';
 import { DraftOverlay } from './ui/draftOverlay';
-import { MatchOverOverlay, PortraitHudBar } from './ui/matchOverlays';
+import { MatchOverOverlay, NetDiagBadge, PortraitHudBar } from './ui/matchOverlays';
 import {
   type GameMode,
   PauseScreen,
@@ -332,6 +332,7 @@ async function bootstrap(): Promise<void> {
 
   const joinOnlineRoom = (roomId: string, isPrivateHost: boolean): void => {
     cancelOnline();
+    titleBackdrop.stop();
     currentMode = 'online';
     lastPayout = null;
     animatedPayoutShards = 0;
@@ -438,6 +439,9 @@ async function bootstrap(): Promise<void> {
       titleScreen.refreshData();
     }
   });
+
+  const netDiagBadge = new NetDiagBadge();
+  let smoothedFps = 60;
 
   const portraitHudBar = new PortraitHudBar(() => {
     if (!titleScreen.isVisible() && state.phase !== 'MATCH_OVER') {
@@ -865,6 +869,15 @@ async function bootstrap(): Promise<void> {
       playerNames,
       payoutSummary,
       !adBonusClaimedThisMatch,
+    );
+
+    if (rawDt > 0) {
+      smoothedFps = smoothedFps * 0.9 + (1 / rawDt) * 0.1;
+    }
+    netDiagBadge.sync(
+      !titleScreen.isVisible() && currentMode === 'online' && Boolean(activeTransport),
+      smoothedFps,
+      activeTransport?.getPingMs() ?? 0,
     );
 
     fx.update(rawDt, state.players);
