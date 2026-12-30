@@ -297,13 +297,19 @@ class CrazyGamesPlatform {
   }
 
   public isMobileOrTabletDevice(): boolean {
-    const sdk = this.getSdk();
-    const deviceType = sdk?.user?.systemInfo?.device?.type;
-    if (deviceType === 'mobile' || deviceType === 'tablet') {
-      return true;
-    }
-    if (deviceType === 'desktop') {
-      return false;
+    if (this.available) {
+      const sdk = this.getSdk();
+      try {
+        const deviceType = sdk?.user?.systemInfo?.device?.type;
+        if (deviceType === 'mobile' || deviceType === 'tablet') {
+          return true;
+        }
+        if (deviceType === 'desktop') {
+          return false;
+        }
+      } catch {
+        // Ignore SDK access errors on non-CrazyGames hosts
+      }
     }
     return window.matchMedia('(pointer: coarse)').matches;
   }
