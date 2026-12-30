@@ -1,10 +1,12 @@
 import {
   applyCardToPlayer,
   computePlayerMaxHp,
+  computePlayerReloadDuration,
   getCardStacks,
   rollDraftChoices,
   rollSingleBonusCard,
 } from './cards';
+import { mulberry32Next } from './rng';
 import { ARENA_BOUNDS, getMapForRound } from './maps';
 import {
   castCircleWalls,
@@ -72,9 +74,13 @@ function createPlayer(
     secondWindUsed: false,
   };
   player.maxHp = computePlayerMaxHp(player);
-  player.hp = player.maxHp;
-  const heavyStacks = getCardStacks(player, 'heavy_slug');
-  player.reloadDuration = BASE_RELOAD_TIME * Math.pow(1.25, heavyStacks);
+  player.hp = getCardStacks(player, 'blood_oath') > 0 ? Math.max(1, Math.round(player.maxHp * 0.5)) : player.maxHp;
+  player.reloadDuration = computePlayerReloadDuration(player);
+  const overdrive = getCardStacks(player, 'overdrive');
+  const magnetParry = getCardStacks(player, 'magnet_parry');
+  const mirrorDecoy = getCardStacks(player, 'mirror_decoy');
+  player.dashCooldownDuration =
+    DASH_COOLDOWN * Math.pow(0.8, overdrive) * Math.pow(1.15, magnetParry) * (mirrorDecoy > 0 ? 1.2 : 1);
   return player;
 }
 
@@ -204,11 +210,26 @@ function spawnBullet(
   const ricochetStacks = getCardStacks(player, 'ricochet_plus');
   const glassStacks = getCardStacks(player, 'glass_cannon');
   const phantomStacks = getCardStacks(player, 'phantom_wall');
+  const needleStacks = getCardStacks(player, 'needle_rail');
+  const pinballStacks = getCardStacks(player, 'pinball_fever');
+  const bloodStacks = getCardStacks(player, 'blood_oath');
+  const gamblerStacks = getCardStacks(player, 'gamblers_chamber');
 
   const radius = BASE_BULLET_RADIUS * (1 + 0.35 * heavyStacks);
-  const speed = BASE_BULLET_SPEED * (1 + 0.15 * ricochetStacks);
-  const baseDamage = 25 + 15 * heavyStacks;
-  const damageMultiplier = damageScale * (1 + 0.5 * glassStacks);
+  const speed =
+    BASE_BULLET_SPEED *
+    (1 + 0.15 * ricochetStacks) *
+    (needleStacks > 0 ? 2 : 1) *
+    (pinballStacks > 0 ? 0.8 : 1);
+  const baseDamage = (needleStacks > 0 ? 15 : 25) + 15 * heavyStacks + 15 * bloodStacks;
+  let gamblerMult = 1;
+  if (gamblerStacks > 0) {
+    const roll = mulberry32Next(state.rngState);
+    state.rngState = roll.nextState;
+    const tiers = [0.5, 1.0, 1.5, 2.2] as const;
+    gamblerMult = tiers[Math.floor(roll.value * tiers.length)] ?? 1.0;
+  }
+  const damageMultiplier = damageScale * (1 + 0.5 * glassStacks) * gamblerMult;
 
   const dirX = Math.cos(angle);
   const dirY = Math.sin(angle);
@@ -368,8 +389,12 @@ function updatePlayer(
     player.vx = player.dashDirX * DASH_SPEED;
     player.vy = player.dashDirY * DASH_SPEED;
   } else {
-    const targetVx = mx * PLAYER_MOVE_SPEED;
-    const targetVy = my * PLAYER_MOVE_SPEED;
+    const moveSpeedMult =
+      Math.pow(1.28, getCardStacks(player, 'overdrive')) *
+      Math.pow(0.82, getCardStacks(player, 'anchor_hull')) *
+      (getCardStacks(player, 'blood_oath') > 0 ? 1.25 : 1);
+    const targetVx = mx * PLAYER_MOVE_SPEED * moveSpeedMult;
+    const targetVy = my * PLAYER_MOVE_SPEED * moveSpeedMult;
     const blend = Math.min(1, PLAYER_FRICTION * dt);
     player.vx += (targetVx - player.vx) * blend;
     player.vy += (targetVy - player.vy) * blend;
@@ -863,7 +888,11 @@ function stepRoundOverTransition(state: GameState, dt: number): void {
   ) {
     state.matchPointBonusGranted = true;
     for (const p of state.players) {
-      const { cardId, nextRngState } = rollSingleBonusCard(p, state.rngState);
+      const { cardId, nextRngState } = rollSingleBonusCard(
+        p,
+        state.rngState,
+        state.unlockedPools?.[p.id],
+      );
       state.rngState = nextRngState;
       if (cardId) {
         applyCardToPlayer(p, cardId);
@@ -873,7 +902,12 @@ function stepRoundOverTransition(state: GameState, dt: number): void {
   }
 
   const loserId: 0 | 1 = state.roundWinner === 0 ? 1 : 0;
-  const { choices, nextRngState } = rollDraftChoices(state.players[loserId], state.rngState, 3);
+  const { choices, nextRngState } = rollDraftChoices(
+    state.players[loserId],
+    state.rngState,
+    3,
+    state.unlockedPools?.[loserId],
+  );
   state.rngState = nextRngState;
 
   if (choices.length === 0) {

@@ -1,3 +1,5 @@
+import { CARD_MAP, CARD_REGISTRY, STARTER_CARD_IDS } from '../sim/cards';
+import type { CardId, CardRarity } from '../sim/types';
 export type CosmeticCategory = 'skin' | 'trail' | 'killFx' | 'parryFx';
 export type CosmeticRarity = 'STANDARD' | 'MYTHIC';
 
@@ -87,6 +89,18 @@ export interface PersistedShopData {
   bountyRotationIndex: number;
   mythicTrialActive: boolean;
   playerName?: string;
+  unlockedCardIds?: CardId[];
+  mythicPityCount?: number;
+  freeWelcomePackClaimed?: boolean;
+}
+
+export type PackTier = 'STANDARD' | 'OVERCLOCK' | 'CHAOS';
+
+export interface PackPullResult {
+  cardId: CardId;
+  rarity: CardRarity;
+  isNew: boolean;
+  refundShards: number;
 }
 
 export interface MatchPayout {
@@ -402,6 +416,129 @@ export class ShopStateManager {
       if (sanitizedCg) return sanitizedCg;
     }
     return 'PLAYER 1';
+  }
+
+  public getUnlockedCardIds(): CardId[] {
+    const saved = this.data.unlockedCardIds;
+    if (!Array.isArray(saved) || saved.length === 0) {
+      return [...STARTER_CARD_IDS];
+    }
+    const valid = saved.filter((id): id is CardId => Boolean(CARD_MAP[id]));
+    return Array.from(new Set([...STARTER_CARD_IDS, ...valid]));
+  }
+
+  public getMythicPityCount(): number {
+    return Math.max(0, Math.min(9, this.data.mythicPityCount ?? 0));
+  }
+
+  public hasFreeWelcomePack(): boolean {
+    return !this.data.freeWelcomePackClaimed;
+  }
+
+  public openCardPack(
+    tier: PackTier,
+    useFreeWelcome = false,
+  ): {
+    ok: boolean;
+    error?: string;
+    pulls: PackPullResult[];
+    totalRefund: number;
+    mythicPityCount: number;
+  } {
+    const prices: Record<PackTier, number> = {
+      STANDARD: 100,
+      OVERCLOCK: 220,
+      CHAOS: 400,
+    };
+    const isFree = useFreeWelcome && tier === 'STANDARD' && this.hasFreeWelcomePack();
+    const cost = isFree ? 0 : prices[tier];
+
+    if (!isFree && this.data.shards < cost) {
+      return {
+        ok: false,
+        error: 'NOT ENOUGH SHARDS',
+        pulls: [],
+        totalRefund: 0,
+        mythicPityCount: this.getMythicPityCount(),
+      };
+    }
+
+    if (isFree) {
+      this.data.freeWelcomePackClaimed = true;
+    } else {
+      this.data.shards -= cost;
+    }
+
+    const currentUnlocked = new Set<CardId>(this.getUnlockedCardIds());
+    let pity = this.getMythicPityCount() + 1;
+    const hitPity = pity >= 10;
+
+    const byRarity = (r: CardRarity): CardId[] =>
+      CARD_REGISTRY.filter((c) => c.rarity === r).map((c) => c.id);
+    const pickRandom = <T>(arr: readonly T[]): T =>
+      arr[Math.floor(Math.random() * arr.length)]!;
+
+    const rollRarity = (minRarity: CardRarity): CardRarity => {
+      const r = Math.random();
+      if (tier === 'CHAOS') {
+        if (minRarity === 'MYTHIC') return 'MYTHIC';
+        return r < 0.25 ? 'MYTHIC' : 'RARE';
+      }
+      if (tier === 'OVERCLOCK') {
+        if (r < 0.14) return 'MYTHIC';
+        if (minRarity === 'RARE' || r < 0.55) return 'RARE';
+        return 'UNCOMMON';
+      }
+      // STANDARD
+      if (r < 0.04) return 'MYTHIC';
+      if (r < 0.19) return 'RARE';
+      if (minRarity === 'UNCOMMON' || r < 0.55) return 'UNCOMMON';
+      return 'COMMON';
+    };
+
+    const slotMins: [CardRarity, CardRarity, CardRarity] =
+      tier === 'CHAOS'
+        ? ['MYTHIC', 'RARE', 'RARE']
+        : tier === 'OVERCLOCK'
+          ? ['RARE', 'UNCOMMON', 'COMMON']
+          : ['UNCOMMON', 'COMMON', 'COMMON'];
+
+    const pulls: PackPullResult[] = [];
+    let gotMythic = false;
+    let totalRefund = 0;
+    const refundPerDup = Math.round((prices[tier] * 0.5) / 1);
+
+    for (let i = 0; i < 3; i++) {
+      let rarity: CardRarity =
+        i === 0 && hitPity ? 'MYTHIC' : rollRarity(slotMins[i]!);
+      if (rarity === 'MYTHIC') gotMythic = true;
+
+      let pool = byRarity(rarity);
+      if (rarity === 'MYTHIC') {
+        const unownedMythics = pool.filter((id) => !currentUnlocked.has(id));
+        if (unownedMythics.length > 0) {
+          pool = unownedMythics;
+        }
+      }
+      const cardId = pickRandom(pool);
+      const isNew = !currentUnlocked.has(cardId);
+      currentUnlocked.add(cardId);
+      const refundShards = isNew ? 0 : Math.max(25, Math.round(refundPerDup / 3));
+      totalRefund += refundShards;
+      pulls.push({ cardId, rarity, isNew, refundShards });
+    }
+
+    this.data.unlockedCardIds = Array.from(currentUnlocked);
+    this.data.shards += totalRefund;
+    this.data.mythicPityCount = gotMythic ? 0 : pity;
+    this.save();
+
+    return {
+      ok: true,
+      pulls,
+      totalRefund,
+      mythicPityCount: this.data.mythicPityCount,
+    };
   }
 
   public getCurrentStreak(): number {

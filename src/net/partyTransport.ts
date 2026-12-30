@@ -80,7 +80,12 @@ export class PartyTransport implements Transport {
     return Math.round(this.rttMs);
   }
 
-  public connect(roomId: string, playerName: string, loadout: NetCosmeticLoadout): void {
+  public connect(
+    roomId: string,
+    playerName: string,
+    loadout: NetCosmeticLoadout,
+    unlockedCards?: import('../sim/types').CardId[],
+  ): void {
     this.disconnect();
     this.roomId = roomId;
 
@@ -118,7 +123,7 @@ export class PartyTransport implements Transport {
         window.clearTimeout(this.connectTimer);
         this.connectTimer = null;
       }
-      const joinMsg: ClientToDuelMessage = { type: 'join', name: playerName, loadout };
+      const joinMsg: ClientToDuelMessage = { type: 'join', name: playerName, loadout, unlockedCards };
       this.socket?.send(JSON.stringify(joinMsg));
       if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
       this.pingTimer = window.setInterval(() => {

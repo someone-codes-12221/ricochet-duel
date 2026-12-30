@@ -19,6 +19,7 @@ import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './s
 import type { GameState, SimEvent } from './sim/types';
 import { DraftOverlay } from './ui/draftOverlay';
 import { MatchOverOverlay, NetDiagBadge, PortraitHudBar } from './ui/matchOverlays';
+import { PackModal } from './ui/packModal';
 import {
   type GameMode,
   PauseScreen,
@@ -324,6 +325,7 @@ async function bootstrap(): Promise<void> {
     draftOverlay.hideImmediate();
 
     state = createMatchState((Date.now() ^ state.tick) | 0);
+    state.unlockedPools = [shopState.getUnlockedCardIds(), shopState.getUnlockedCardIds()];
     fx.resetForRound(state.players[0].hp, state.players[1].hp);
     input.resetAimDefaults();
     void audioManager.playSfx('ui_click');
@@ -401,12 +403,17 @@ async function bootstrap(): Promise<void> {
       },
     });
 
-    activeTransport.connect(roomId, localUsername, {
-      skin: eq.skin,
-      trail: eq.trail,
-      killFx: eq.killFx,
-      parryFx: eq.parryFx,
-    });
+    activeTransport.connect(
+      roomId,
+      localUsername,
+      {
+        skin: eq.skin,
+        trail: eq.trail,
+        killFx: eq.killFx,
+        parryFx: eq.parryFx,
+      },
+      shopState.getUnlockedCardIds(),
+    );
   };
 
   const startQuickplay = (): void => {
@@ -435,6 +442,12 @@ async function bootstrap(): Promise<void> {
   };
 
   const shopModal = new ShopModal(shopState, store, () => {
+    if (titleScreen.isVisible()) {
+      titleScreen.refreshData();
+    }
+  });
+
+  const packModal = new PackModal(shopState, () => {
     if (titleScreen.isVisible()) {
       titleScreen.refreshData();
     }
@@ -527,6 +540,9 @@ async function bootstrap(): Promise<void> {
     },
     onOpenShop: () => {
       shopModal.show();
+    },
+    onOpenPacks: () => {
+      packModal.show();
     },
     onLaunchTransition: () => {
       titleBackdrop.triggerLaunchZoom();

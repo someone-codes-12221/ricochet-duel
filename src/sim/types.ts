@@ -59,6 +59,7 @@ export interface ArenaBounds {
 }
 
 export type CardTag = 'OFFENSE' | 'PHYSICS' | 'DEFENSE' | 'MOBILITY';
+export type CardRarity = 'COMMON' | 'UNCOMMON' | 'RARE' | 'MYTHIC';
 
 export type CardId =
   | 'mitosis'
@@ -75,12 +76,36 @@ export type CardId =
   | 'second_wind'
   | 'parry_master'
   | 'phase_blink'
-  | 'decoy_shell';
+  | 'decoy_shell'
+  | 'needle_rail'
+  | 'pinball_fever'
+  | 'boomerang'
+  | 'ghost_round'
+  | 'gravity_well'
+  | 'sniper_rig'
+  | 'cluster_bomb'
+  | 'overdrive'
+  | 'anchor_hull'
+  | 'magnet_parry'
+  | 'phase_shift'
+  | 'mirror_decoy'
+  | 'blink_parry'
+  | 'shock_mine'
+  | 'bumper_pulse'
+  | 'plasma_wake'
+  | 'portal_wall'
+  | 'gamblers_chamber'
+  | 'vampiric_ricochet'
+  | 'twin_barrel'
+  | 'blood_oath'
+  | 'chrono_parry';
 
 export interface CardDef {
   id: CardId;
   name: string;
   tag: CardTag;
+  rarity: CardRarity;
+  starterUnlocked: boolean;
   description: string;
   maxStacks: number;
 }
@@ -195,6 +220,7 @@ export interface GameState {
   draftChoices: CardId[];
   draftTimer: number;
   matchPointBonusGranted: boolean;
+  unlockedPools?: [CardId[], CardId[]];
 }
 
 export interface AimPreview {

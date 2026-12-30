@@ -37,6 +37,7 @@ export interface TitleScreenCallbacks {
   onCancelOnline: () => void;
   onTierChange?: (tier: BotTier) => void;
   onOpenShop: () => void;
+  onOpenPacks?: () => void;
   onLaunchTransition?: () => void;
   onParallax?: (normX: number, normY: number) => void;
   onNameChange?: (name: string) => void;
@@ -789,7 +790,7 @@ function injectSharedUiStyles(): void {
 }
 
 interface BareMenuEntry {
-  id: 'quickplay' | 'friend' | 'bot' | 'local2p' | 'shop' | 'bounties' | 'settings';
+  id: 'quickplay' | 'friend' | 'bot' | 'local2p' | 'shop' | 'packs' | 'bounties' | 'settings';
   label: string;
   button: HTMLButtonElement;
   row: HTMLDivElement;
@@ -1016,6 +1017,14 @@ export class TitleScreen {
         onActivate: () => {
           void audioManager.playSfx('ui_click', { volume: 0.35 });
           callbacks.onOpenShop();
+        },
+      },
+      {
+        id: 'packs',
+        label: 'PACKS',
+        onActivate: () => {
+          void audioManager.playSfx('ui_click', { volume: 0.35 });
+          callbacks.onOpenPacks?.();
         },
       },
       {

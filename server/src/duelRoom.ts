@@ -1,4 +1,6 @@
 import { type Connection, Server } from 'partyserver';
+import { CARD_MAP, STARTER_CARD_IDS } from '../../src/sim/cards';
+import type { CardId } from '../../src/sim/types';
 import type {
   ClientToDuelMessage,
   DuelToClientMessage,
@@ -52,6 +54,7 @@ interface SlotState {
   pendingDash: boolean;
   pendingCardPick: number;
   lastSeq: number;
+  unlockedCards: CardId[];
   rematchReady: boolean;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
 }
@@ -195,6 +198,7 @@ export class DuelRoom extends Server {
 
     this.matchSeed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) | 0;
     this.gameState = createMatchState(this.matchSeed);
+    this.gameState.unlockedPools = [s0.unlockedCards, s1.unlockedCards];
     this.pendingEvents = [];
 
     this.broadcastMsg({
@@ -337,6 +341,7 @@ export class DuelRoom extends Server {
         pendingDash: false,
         pendingCardPick: -1,
         lastSeq: 0,
+        unlockedCards: [...STARTER_CARD_IDS],
         rematchReady: false,
         disconnectTimer: null,
       };
@@ -385,6 +390,10 @@ export class DuelRoom extends Server {
     if (parsed.type === 'join') {
       slot.meta.name = sanitizeServerName(parsed.name, `PLAYER ${slotIdx + 1}`);
       slot.meta.loadout = parsed.loadout ?? { ...DEFAULT_LOADOUT };
+      if (Array.isArray(parsed.unlockedCards)) {
+        const valid = parsed.unlockedCards.filter((id): id is CardId => Boolean(CARD_MAP[id]));
+        slot.unlockedCards = Array.from(new Set([...STARTER_CARD_IDS, ...valid]));
+      }
       this.broadcastMsg({
         type: 'roster',
         players: this.buildRoster(),

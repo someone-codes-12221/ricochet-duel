@@ -82,7 +82,7 @@ export interface NetRoomSnapshot {
 }
 
 export type ClientToDuelMessage =
-  | { type: 'join'; name: string; loadout: NetCosmeticLoadout }
+  | { type: 'join'; name: string; loadout: NetCosmeticLoadout; unlockedCards?: CardId[] }
   | { type: 'update_name'; name: string }
   | { type: 'input'; input: PlayerInput; seq?: number }
   | { type: 'ping'; t: number }

@@ -81,7 +81,7 @@ const AGGRESSIVE_CONFIG: TierConfig = {
   multiBouncePredict: true,
 };
 
-const CARD_PRIORITY: Record<CardId, number> = {
+const CARD_PRIORITY: Partial<Record<CardId, number>> = {
   mitosis: 10,
   overclock: 9.5,
   ricochet_plus: 9,
