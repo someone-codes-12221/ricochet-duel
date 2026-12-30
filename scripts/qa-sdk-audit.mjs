@@ -184,7 +184,7 @@ async function runTests() {
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('#rd-title-screen');
       await page.locator('#rd-title-screen button:has-text("VS BOT")').first().click();
-      await page.waitForTimeout(200);
+      await page.waitForTimeout(420);
       await page.keyboard.press('Escape'); // Pause
       await page.waitForTimeout(150);
       await page.keyboard.press('Escape'); // Resume
@@ -299,7 +299,7 @@ async function runTests() {
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('#rd-title-screen');
       const userText = await page.locator('#rd-title-screen').textContent();
-      assert.ok(userText?.includes('PLAYER 1'), 'Expected PLAYER 1 guest fallback');
+      assert.ok(userText?.includes('GUEST'), 'Expected GUEST fallback');
       assert.equal(errors.length, 0, `Case 7 errors: ${errors.join('; ')}`);
       await ctx.close();
       console.log('PASS [7/8]: SDK.user.getUser() === null guest fallback');

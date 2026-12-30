@@ -13,6 +13,7 @@ import { GameRenderer } from './render/canvas';
 import { getBotCosmeticLoadout } from './render/cosmetics';
 import { ensureFontsLoaded } from './render/fonts';
 import { FxManager } from './render/fx';
+import { TitleBackdrop } from './render/titleBackdrop';
 import { CARD_MAP } from './sim/cards';
 import { createMatchState, FIXED_DT, MAX_ACCUMULATOR, stepSimulation } from './sim/engine';
 import type { GameState, SimEvent } from './sim/types';
@@ -69,7 +70,10 @@ async function bootstrap(): Promise<void> {
 
   const renderer = new GameRenderer(canvas);
   const fx = new FxManager();
-  const attractFx = new FxManager();
+  const titleBackdrop = new TitleBackdrop();
+  document.body.appendChild(titleBackdrop.getElement());
+  titleBackdrop.start();
+
   let adPlaying = false;
   const store = new CrazyGamesPurchaseProvider(shopState, {
     onAdPause: () => {
@@ -81,18 +85,10 @@ async function bootstrap(): Promise<void> {
   });
 
   let state: GameState = createMatchState(Date.now() | 0);
-  let attractState: GameState = createMatchState((Date.now() ^ 0x55aa55aa) | 0);
 
   let currentMode: GameMode = 'bot';
   const bot = new SmartBot('SHARP', (Date.now() ^ 0x9e3779b9) | 0);
   let botLoadout: EquippedLoadout = getBotCosmeticLoadout('SHARP', Date.now() | 0);
-
-  const attractBot0 = new SmartBot('SHARP', 10101);
-  const attractBot1 = new SmartBot('SHARP', 20202);
-  const attractLoadouts: [EquippedLoadout, EquippedLoadout] = [
-    getBotCosmeticLoadout('TRICKSHOT', 111),
-    getBotCosmeticLoadout('TRICKSHOT', 222),
-  ];
 
   let botToastText = '';
   let botToastTimer = 0;
@@ -438,6 +434,12 @@ async function bootstrap(): Promise<void> {
     onOpenShop: () => {
       shopModal.show();
     },
+    onLaunchTransition: () => {
+      titleBackdrop.triggerLaunchZoom();
+    },
+    onParallax: (nx, ny) => {
+      titleBackdrop.setParallax(nx, ny);
+    },
   });
 
   const runBetweenMatchTransition = (onDone: () => void): void => {
@@ -628,7 +630,6 @@ async function bootstrap(): Promise<void> {
 
   let lastTime = performance.now();
   let accumulator = 0;
-  let attractAccumulator = 0;
 
   const frame = (now: number): void => {
     const rawDt = Math.min(MAX_ACCUMULATOR, Math.max(0, (now - lastTime) / 1000));
@@ -648,35 +649,11 @@ async function bootstrap(): Promise<void> {
     if (titleScreen.isVisible()) {
       crazyGames.gameplayStop();
       draftOverlay.hideImmediate();
-      // Live muted Bot vs Bot attract mode behind Title Screen
-      attractAccumulator += rawDt;
-      while (attractAccumulator >= FIXED_DT) {
-        if (attractState.phase === 'MATCH_OVER') {
-          attractState = createMatchState((Date.now() ^ attractState.tick) | 0);
-          attractFx.resetForRound(attractState.players[0].hp, attractState.players[1].hp);
-          attractBot0.resetForRound();
-          attractBot1.resetForRound();
-        }
-        const i0 = attractBot0.decideInput(attractState, 0, FIXED_DT);
-        const i1 = attractBot1.decideInput(attractState, 1, FIXED_DT);
-        stepSimulation(attractState, [i0, i1], FIXED_DT);
-        if (attractState.events.length > 0) {
-          attractFx.handleSimEvents(
-            attractState.events,
-            [attractState.players[0].hp, attractState.players[1].hp],
-            attractLoadouts,
-          );
-        }
-        attractAccumulator -= FIXED_DT;
-      }
-      attractFx.update(rawDt, attractState.players);
-      renderer.render(attractState, attractFx, audioManager.isMuted(), undefined, [false, false], {
-        hideHud: true,
-        loadouts: attractLoadouts,
-      });
+      titleBackdrop.start();
       requestAnimationFrame(frame);
       return;
     }
+    titleBackdrop.stop();
 
     const activePlay = !pauseScreen.isVisible() && !shopModal.isVisible() && !adPlaying;
     if (activePlay && (state.phase === 'PLAYING' || state.phase === 'ROUND_KO')) {
