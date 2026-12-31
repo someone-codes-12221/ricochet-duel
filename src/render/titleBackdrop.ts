@@ -336,18 +336,18 @@ export class TitleBackdrop {
 
     // Directional obsidian vignette: ~38% left focal side -> ~84% right menu side
     const vig = ctx.createLinearGradient(0, 0, w, 0);
-    vig.addColorStop(0, 'rgba(6, 7, 10, 0.42)');
-    vig.addColorStop(0.45, 'rgba(6, 7, 10, 0.56)');
-    vig.addColorStop(1, 'rgba(6, 7, 10, 0.86)');
+    vig.addColorStop(0, 'rgba(6, 7, 10, 0.16)');
+    vig.addColorStop(0.45, 'rgba(6, 7, 10, 0.30)');
+    vig.addColorStop(1, 'rgba(6, 7, 10, 0.62)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
     // Subtle top/bottom vertical vignette
     const vVig = ctx.createLinearGradient(0, 0, 0, h);
-    vVig.addColorStop(0, 'rgba(6, 7, 10, 0.52)');
+    vVig.addColorStop(0, 'rgba(6, 7, 10, 0.28)');
     vVig.addColorStop(0.25, 'rgba(6, 7, 10, 0)');
     vVig.addColorStop(0.75, 'rgba(6, 7, 10, 0)');
-    vVig.addColorStop(1, 'rgba(6, 7, 10, 0.65)');
+    vVig.addColorStop(1, 'rgba(6, 7, 10, 0.38)');
     ctx.fillStyle = vVig;
     ctx.fillRect(0, 0, w, h);
   }

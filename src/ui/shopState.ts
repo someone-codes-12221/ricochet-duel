@@ -90,6 +90,7 @@ export interface PersistedShopData {
   mythicTrialActive: boolean;
   playerName?: string;
   unlockedCardIds?: CardId[];
+  matchDeckIds?: CardId[];
   mythicPityCount?: number;
   freeWelcomePackClaimed?: boolean;
 }
@@ -425,6 +426,66 @@ export class ShopStateManager {
     }
     const valid = saved.filter((id): id is CardId => Boolean(CARD_MAP[id]));
     return Array.from(new Set([...STARTER_CARD_IDS, ...valid]));
+  }
+
+  public getRawMatchDeckIds(): CardId[] {
+    const unlockedSet = new Set(this.getUnlockedCardIds());
+    const saved = this.data.matchDeckIds;
+    if (!Array.isArray(saved)) {
+      return STARTER_CARD_IDS.slice(0, 20);
+    }
+    return Array.from(new Set(saved.filter((id): id is CardId => unlockedSet.has(id)))).slice(0, 20);
+  }
+
+  public getMatchDeckIds(): CardId[] {
+    const unlocked = this.getUnlockedCardIds();
+    const deck = this.getRawMatchDeckIds();
+    for (const id of unlocked) {
+      if (deck.length >= 20) break;
+      if (!deck.includes(id)) deck.push(id);
+    }
+    return deck.slice(0, 20);
+  }
+
+  public toggleDeckCard(cardId: CardId): {
+    ok: boolean;
+    inDeck: boolean;
+    full?: boolean;
+    deck: CardId[];
+  } {
+    const unlockedSet = new Set(this.getUnlockedCardIds());
+    if (!unlockedSet.has(cardId)) {
+      return { ok: false, inDeck: false, deck: this.getRawMatchDeckIds() };
+    }
+    const deck = this.getRawMatchDeckIds();
+    const idx = deck.indexOf(cardId);
+    if (idx >= 0) {
+      deck.splice(idx, 1);
+      this.data.matchDeckIds = deck;
+      this.save();
+      return { ok: true, inDeck: false, deck };
+    }
+    if (deck.length >= 20) {
+      return { ok: false, inDeck: false, full: true, deck };
+    }
+    deck.push(cardId);
+    this.data.matchDeckIds = deck;
+    this.save();
+    return { ok: true, inDeck: true, deck };
+  }
+
+  public autoFillDeck(): CardId[] {
+    const filled = this.getMatchDeckIds();
+    this.data.matchDeckIds = filled;
+    this.save();
+    return filled;
+  }
+
+  public resetDeckToStarter(): CardId[] {
+    const starter = STARTER_CARD_IDS.slice(0, 20);
+    this.data.matchDeckIds = starter;
+    this.save();
+    return starter;
   }
 
   public getMythicPityCount(): number {

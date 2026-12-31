@@ -260,10 +260,10 @@ function injectSharedUiStyles(): void {
       transform-origin: left center;
       transition: transform 150ms cubic-bezier(0.22, 1.35, 0.36, 1), color 120ms ease, text-shadow 120ms ease;
     }
-    .rd-bare-item[data-dist="1"] { color: rgba(241, 245, 249, 0.58); font-size: clamp(24px, 4.4dvh, 44px); }
-    .rd-bare-item[data-dist="2"] { color: rgba(241, 245, 249, 0.40); font-size: clamp(22px, 4.0dvh, 40px); }
-    .rd-bare-item[data-dist="3"] { color: rgba(241, 245, 249, 0.26); font-size: clamp(20px, 3.7dvh, 36px); }
-    .rd-bare-item[data-dist="4"] { color: rgba(241, 245, 249, 0.18); font-size: clamp(19px, 3.4dvh, 34px); }
+    .rd-bare-item[data-dist="1"] { color: rgba(241, 245, 249, 0.68); font-size: clamp(24px, 4.4dvh, 44px); }
+    .rd-bare-item[data-dist="2"] { color: rgba(241, 245, 249, 0.62); font-size: clamp(22px, 4.0dvh, 40px); }
+    .rd-bare-item[data-dist="3"] { color: rgba(241, 245, 249, 0.56); font-size: clamp(20px, 3.7dvh, 36px); }
+    .rd-bare-item[data-dist="4"] { color: rgba(241, 245, 249, 0.52); font-size: clamp(19px, 3.4dvh, 34px); }
 
     .rd-bare-arrow {
       position: absolute;
@@ -302,8 +302,11 @@ function injectSharedUiStyles(): void {
       font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
       font-size: clamp(11px, 1.5vw, 14px);
       font-weight: 700;
-      letter-spacing: 0.1em;
-      color: rgba(255, 184, 0, 0.78);
+      letter-spacing: 0.08em;
+      color: rgba(255, 184, 0, 0.9);
+      vertical-align: middle;
+      margin-left: 8px;
+      display: inline-block;
     }
     .rd-bare-meta--mint {
       color: rgba(46, 229, 157, 0.78);

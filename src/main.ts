@@ -325,7 +325,8 @@ async function bootstrap(): Promise<void> {
     draftOverlay.hideImmediate();
 
     state = createMatchState((Date.now() ^ state.tick) | 0);
-    state.unlockedPools = [shopState.getUnlockedCardIds(), shopState.getUnlockedCardIds()];
+    const matchDeck = shopState.getMatchDeckIds();
+    state.unlockedPools = [matchDeck, matchDeck];
     fx.resetForRound(state.players[0].hp, state.players[1].hp);
     input.resetAimDefaults();
     void audioManager.playSfx('ui_click');
@@ -412,7 +413,7 @@ async function bootstrap(): Promise<void> {
         killFx: eq.killFx,
         parryFx: eq.parryFx,
       },
-      shopState.getUnlockedCardIds(),
+      shopState.getMatchDeckIds(),
     );
   };
 

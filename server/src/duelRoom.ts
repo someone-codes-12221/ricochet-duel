@@ -391,8 +391,13 @@ export class DuelRoom extends Server {
       slot.meta.name = sanitizeServerName(parsed.name, `PLAYER ${slotIdx + 1}`);
       slot.meta.loadout = parsed.loadout ?? { ...DEFAULT_LOADOUT };
       if (Array.isArray(parsed.unlockedCards)) {
-        const valid = parsed.unlockedCards.filter((id): id is CardId => Boolean(CARD_MAP[id]));
-        slot.unlockedCards = Array.from(new Set([...STARTER_CARD_IDS, ...valid]));
+        const valid = Array.from(
+          new Set(parsed.unlockedCards.filter((id): id is CardId => Boolean(CARD_MAP[id]))),
+        );
+        slot.unlockedCards =
+          valid.length === 20 ? valid : STARTER_CARD_IDS.slice(0, 20);
+      } else {
+        slot.unlockedCards = STARTER_CARD_IDS.slice(0, 20);
       }
       this.broadcastMsg({
         type: 'roster',
